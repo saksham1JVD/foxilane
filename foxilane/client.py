@@ -11,6 +11,7 @@ import copy
 import http.client
 import json
 import socket
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -259,6 +260,34 @@ class LlamaClient:
         self.port = int(port)
         self.api_key = api_key
         self.timeout = float(timeout)
+        self._conn_lock = threading.Lock()
+        self._active_conn: http.client.HTTPConnection | None = None
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        """Interrupt any in-flight streaming request from another thread."""
+        with self._conn_lock:
+            self._cancelled = True
+            conn = self._active_conn
+        if conn is not None:
+            sock = conn.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def reset_cancel(self) -> None:
+        with self._conn_lock:
+            self._cancelled = False
+
+    def _is_cancelled(self) -> bool:
+        with self._conn_lock:
+            return self._cancelled
 
     # --------------------------------------------------------------- helpers
     def _headers(self, content_type: bool = True) -> dict[str, str]:
@@ -336,11 +365,17 @@ class LlamaClient:
         body.setdefault("stream_options", {"include_usage": True})
         encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
         conn = self._connection(timeout=timeout)
+        with self._conn_lock:
+            if self._cancelled:
+                raise KeyboardInterrupt("Request cancelled")
+            self._active_conn = conn
         try:
             try:
                 conn.request("POST", "/v1/chat/completions", body=encoded, headers=self._headers())
                 resp = conn.getresponse()
             except (OSError, socket.timeout, http.client.HTTPException) as exc:
+                if self._is_cancelled():
+                    raise KeyboardInterrupt("Request cancelled") from exc
                 raise ClientError(
                     f"Could not reach llama-server at http://{self.host}:{self.port}: {exc}"
                 ) from exc
@@ -390,9 +425,16 @@ class LlamaClient:
                     f"Timed out after {int(timeout or self.timeout)}s waiting for llama-server"
                 ) from exc
             except (OSError, http.client.HTTPException) as exc:
+                if self._is_cancelled():
+                    raise KeyboardInterrupt("Request cancelled") from exc
                 raise ClientError(f"Connection to llama-server failed mid-stream: {exc}") from exc
+            if self._is_cancelled():
+                raise KeyboardInterrupt("Request cancelled")
             return acc.result()
         finally:
+            with self._conn_lock:
+                if self._active_conn is conn:
+                    self._active_conn = None
             conn.close()
 
     def _feed_nonstream(self, data: Any, acc: StreamAccumulator) -> None:

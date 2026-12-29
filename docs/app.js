@@ -282,21 +282,22 @@
       `foxilane doctor`,
     ].join("\n"),
     chat: [
-      `# start interactive REPL (loads model, unloads RAM on /exit)`,
+      `# start interactive REPL (owned child; unloads on exit/crash/kill -9)`,
       `foxilane`,
+      ``,
+      `# launch local browser chat UI at http://127.0.0.1:4173`,
+      `foxilane web`,
       ``,
       `# one-shot prompt (auto-unloads when done)`,
       `foxilane run "Summarize the repo layout and run tests"`,
       ``,
       `# resume last session for this directory with approvals`,
       `foxilane run -c --approval ask "Add a test for edge cases"`,
-      ``,
-      `# keep llama-server warm across runs if desired`,
-      `foxilane --keep-backend`,
     ].join("\n"),
     backend: [
-      `foxilane backend start      # start detached and wait for /health`,
-      `foxilane backend status     # check PID, health, and Vulkan status`,
+      `foxilane server             # foreground server (Ctrl+C unloads RAM)`,
+      `foxilane backend start      # detached server (clients auto-attach)`,
+      `foxilane backend status     # check PID, mode, health & Vulkan status`,
       `foxilane backend logs -n 80 # inspect llama-server output`,
       `foxilane backend restart    # reload model or apply config edits`,
       `foxilane backend stop       # unload the model and free RAM`,
@@ -378,7 +379,18 @@
     });
   });
 
-  // Scroll reveal
+  // Scroll reveal (progressive enhancement so sections can never stay hidden)
+  document.documentElement.classList.add("js-reveal");
+  const reveals = Array.from(document.querySelectorAll(".reveal"));
+  const showVisibleOrAbove = () => {
+    const fold = window.innerHeight + 80;
+    for (const el of reveals) {
+      if (el.getBoundingClientRect().top <= fold) {
+        el.classList.add("visible");
+      }
+    }
+  };
+  showVisibleOrAbove();
   const io = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
@@ -388,7 +400,12 @@
         }
       }
     },
-    { threshold: 0.12 }
+    { threshold: 0.05 }
   );
-  document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+  reveals.forEach((el) => {
+    if (!el.classList.contains("visible")) io.observe(el);
+  });
+  window.addEventListener("scroll", showVisibleOrAbove, { passive: true });
+  window.addEventListener("hashchange", () => setTimeout(showVisibleOrAbove, 80));
+  setTimeout(() => reveals.forEach((el) => el.classList.add("visible")), 2500);
 })();

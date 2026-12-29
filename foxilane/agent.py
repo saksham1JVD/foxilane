@@ -596,6 +596,8 @@ class Agent:
             tool_messages: list[dict[str, Any]] = []
             try:
                 for tc in tool_calls:
+                    if getattr(self.ui, "is_cancelled", lambda: False)():
+                        raise KeyboardInterrupt("Turn cancelled")
                     fn = tc["function"]
                     outcome = self._execute_tool_call(tc)
                     tool_messages.append(

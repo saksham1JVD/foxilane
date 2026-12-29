@@ -246,9 +246,9 @@ class CliTests(unittest.TestCase):
         from unittest.mock import MagicMock, patch
         from foxilane import cli
 
-        def make_fake_mgr() -> MagicMock:
+        def make_fake_mgr(owned: bool = True) -> MagicMock:
             mgr = MagicMock()
-            mgr.read_state.return_value = {"pid": 12345}
+            mgr.read_state.return_value = {"pid": 12345, "owned": owned}
             mgr.status_info.return_value = {"running": True, "healthy": True, "base_url": "http://127.0.0.1:1"}
             mgr.stop.return_value = (True, "Stopped llama-server (PID 12345).")
             return mgr
@@ -307,6 +307,18 @@ class CliTests(unittest.TestCase):
             rc = cli.cmd_chat(parser.parse_args(["chat"]))
         self.assertEqual(rc, 130)
         mgr4.stop.assert_called_once()
+
+        # 5) Explicit detached foxilane server (owned=False) stays running on /exit
+        mgr5 = make_fake_mgr(owned=False)
+        with (
+            patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "BackendManager", return_value=mgr5),
+            patch.object(cli, "prepare_agent", return_value=(fake_agent, MagicMock(), fake_agent.session)),
+            patch("builtins.input", side_effect=["/exit"]),
+        ):
+            rc = cli.cmd_chat(parser.parse_args(["chat"]))
+        self.assertEqual(rc, 0)
+        mgr5.stop.assert_not_called()
 
     def test_run_stops_backend_only_when_it_started_it(self) -> None:
         from unittest.mock import MagicMock, patch

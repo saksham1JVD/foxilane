@@ -16,3 +16,6 @@ qwen4 = "foxilane.cli:main"
 
 [tool.setuptools]
 packages = ["foxilane"]
+
+[tool.setuptools.package-data]
+foxilane = ["web_assets/*"]

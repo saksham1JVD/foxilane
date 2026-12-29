@@ -70,7 +70,9 @@ def client_from_state(cfg: dict[str, Any], state: dict[str, Any]) -> LlamaClient
     )
 
 
-def ensure_backend_interactive(cfg: dict[str, Any], mgr: BackendManager) -> dict[str, Any]:
+def ensure_backend_interactive(
+    cfg: dict[str, Any], mgr: BackendManager, owned: bool = False
+) -> dict[str, Any]:
     info = mgr.status_info()
     if info["running"] and info["healthy"] and info.get("state"):
         return mgr.read_state() or info["state"]
@@ -78,12 +80,13 @@ def ensure_backend_interactive(cfg: dict[str, Any], mgr: BackendManager) -> dict
         eprint("Waiting for llama-server to finish loading (first load is slow on this iGPU)...")
     elif not info["port_in_use"]:
         model_name = os.path.basename(str(cfg["backend"]["model"]))
+        mode = "owned" if owned else "detached server"
         eprint(
-            f"Starting llama-server ({model_name}) on {mgr.base_url}; "
+            f"Starting llama-server ({model_name}, {mode}) on {mgr.base_url}; "
             "first load usually takes 50-90s on this iGPU..."
         )
     try:
-        state = mgr.ensure_ready()
+        state = mgr.ensure_ready(owned=owned)
     except BackendError:
         raise
     if not (info["running"] and info["healthy"]):
@@ -114,7 +117,11 @@ def _public_backend_info(info: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare_agent(
-    args: argparse.Namespace, cfg: dict[str, Any], mgr: BackendManager, ui: ConsoleUI
+    args: argparse.Namespace,
+    cfg: dict[str, Any],
+    mgr: BackendManager,
+    ui: ConsoleUI,
+    owned: bool = False,
 ) -> tuple[Agent, SessionStore, dict[str, Any]]:
     store = SessionStore()
     explicit_cwd = (
@@ -139,7 +146,7 @@ def prepare_agent(
                 "or pass --session ID."
             )
 
-    state = ensure_backend_interactive(cfg, mgr)
+    state = ensure_backend_interactive(cfg, mgr, owned=owned)
     client = client_from_state(cfg, state)
     if session is None:
         cwd = explicit_cwd or os.getcwd()
@@ -215,12 +222,17 @@ def cmd_run(args: argparse.Namespace) -> int:
     keep_backend = bool(getattr(args, "keep_backend", False))
     try:
         was_running = bool(mgr.status_info().get("running"))
+        existing = mgr.read_state()
+        attached_server = bool(was_running and existing and not existing.get("owned", False))
     except Exception:
         was_running = False
+        attached_server = False
     should_stop = False
     try:
-        agent, _store, _session = prepare_agent(args, cfg, mgr, ui)
-        should_stop = (not was_running) and (not keep_backend)
+        agent, _store, _session = prepare_agent(
+            args, cfg, mgr, ui, owned=(not keep_backend and not attached_server)
+        )
+        should_stop = (not attached_server) and (not was_running) and (not keep_backend)
         try:
             result = agent.run_turn(text)
         except KeyboardInterrupt:
@@ -235,12 +247,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 0
     except KeyboardInterrupt:
         ui.close()
-        should_stop = (not was_running) and (not keep_backend)
+        should_stop = (not attached_server) and (not was_running) and (not keep_backend)
         eprint("\n[cancelled]")
         return 130
     except HarnessError as exc:
         ui.close()
-        should_stop = (not was_running) and (not keep_backend)
+        should_stop = (not attached_server) and (not was_running) and (not keep_backend)
         eprint(f"error: {exc}")
         return 1
     finally:
@@ -638,10 +650,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
     try:
         try:
             was_running = bool(mgr.status_info().get("running"))
+            existing = mgr.read_state()
+            attached_server = bool(was_running and existing and not existing.get("owned", False))
         except Exception:
             was_running = False
+            attached_server = False
         try:
-            agent, store, session = prepare_agent(args, cfg, mgr, ui)
+            agent, store, session = prepare_agent(
+                args, cfg, mgr, ui, owned=(not keep_backend and not attached_server)
+            )
         except HarnessError as exc:
             eprint(f"error: {exc}")
             return 1
@@ -724,7 +741,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
                 histfile.parent.mkdir(parents=True, exist_ok=True)
                 readline.write_history_file(histfile)
         unloaded = False
-        if not keep_backend and (agent is not None or not was_running):
+        if not keep_backend and not attached_server and (agent is not None or not was_running):
             unloaded, _msg = _stop_backend_safely(mgr, style, quiet=bool(getattr(args, "quiet", False)))
         if is_main:
             if prev_term is not None:
@@ -732,7 +749,11 @@ def cmd_chat(args: argparse.Namespace) -> int:
             if prev_hup is not None and hasattr(signal, "SIGHUP"):
                 signal.signal(signal.SIGHUP, prev_hup)
         if agent is not None:
-            tail = "model unloaded" if unloaded else ("backend kept running" if keep_backend else "backend stopped")
+            tail = (
+                "attached server left running"
+                if attached_server
+                else ("model unloaded" if unloaded else ("backend kept running" if keep_backend else "backend stopped"))
+            )
             if style.enabled:
                 eprint(style.dim(f"  › Session {agent.session['id']} saved · {tail}"))
             else:
@@ -808,6 +829,12 @@ def cmd_backend(args: argparse.Namespace) -> int:
         else:
             stateword = "not running"
         print(f"backend: {stateword}")
+        mode_str = (
+            f"owned (owner PID {info.get('owner_pid')})"
+            if info.get("owned")
+            else ("server (detached)" if info.get("running") else "on-demand")
+        )
+        print(f"mode:    {mode_str}")
         print(f"url:     {info['base_url']} (API key protected)")
         if info["pid"]:
             up = info.get("uptime_seconds") or 0
@@ -1256,7 +1283,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     cfg = load_config()
     mgr = BackendManager(cfg)
     try:
-        state = ensure_backend_interactive(cfg, mgr)
+        state = ensure_backend_interactive(cfg, mgr, owned=owned)
     except HarnessError as exc:
         eprint(f"error: {exc}")
         return 1
@@ -1295,6 +1322,81 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if total_runs == 0:
         return 1
     return 0
+
+
+def cmd_server(args: argparse.Namespace) -> int:
+    """Run llama-server in the foreground (exact llama-server lifecycle)."""
+    cfg = load_config()
+    if getattr(args, "host", None):
+        cfg["backend"]["host"] = str(args.host)
+    if getattr(args, "port", None):
+        cfg["backend"]["port"] = int(args.port)
+    mgr = BackendManager(cfg)
+    style = Style(should_color(sys.stderr))
+    info = mgr.status_info()
+    if info["running"] and info["healthy"]:
+        print(f"llama-server is already running (PID {info['pid']}) at {info['base_url']}.")
+        return 0
+    print(
+        f"Starting foreground Foxilane server on {mgr.base_url} "
+        "(Ctrl+C stops and unloads the model immediately)...",
+        flush=True,
+    )
+    is_main = threading.current_thread() is threading.main_thread()
+    stop_ev = threading.Event()
+
+    def _on_stop(_signum: int, _frame: Any) -> None:
+        stop_ev.set()
+
+    prev_term = None
+    prev_hup = None
+    if is_main:
+        prev_term = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, _on_stop)
+        if hasattr(signal, "SIGHUP"):
+            prev_hup = signal.getsignal(signal.SIGHUP)
+            signal.signal(signal.SIGHUP, _on_stop)
+    try:
+        state = mgr.ensure_ready(owned=True)
+        print(
+            f"Server ready (PID {state.get('pid')}) at {mgr.base_url}. "
+            "Other `foxilane` commands will attach to it automatically.",
+            flush=True,
+        )
+        while not stop_ev.is_set() and mgr.is_managed_running():
+            stop_ev.wait(0.5)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except HarnessError as exc:
+        eprint(f"error: {exc}")
+        return 1
+    finally:
+        _stop_backend_safely(mgr, style)
+        if is_main:
+            if prev_term is not None:
+                signal.signal(signal.SIGTERM, prev_term)
+            if prev_hup is not None and hasattr(signal, "SIGHUP"):
+                signal.signal(signal.SIGHUP, prev_hup)
+
+
+def cmd_web(args: argparse.Namespace) -> int:
+    from .web import run_web_server
+
+    try:
+        return run_web_server(
+            host=args.host,
+            port=args.port,
+            cwd=args.cwd,
+            effort=args.effort,
+            approval=args.approval,
+            keep_backend=bool(args.keep_backend),
+            open_browser=not bool(args.no_open),
+            preload=bool(args.preload),
+        )
+    except OSError as exc:
+        eprint(f"error: could not start web server on http://{args.host}:{args.port}: {exc}")
+        return 1
 
 
 # ---------------------------------------------------------------------- parser
@@ -1381,10 +1483,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("-q", "--quiet", action="store_true", help="Hide progress messages")
     p_bench.set_defaults(func=cmd_bench)
 
+    p_web = sub.add_parser("web", help="Launch the local Foxilane browser chat UI (default: http://127.0.0.1:4173)")
+    p_web.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1)")
+    p_web.add_argument("--port", type=int, default=4173, help="Bind port (default 4173)")
+    p_web.add_argument("-C", "--cwd", help="Initial working directory for tools")
+    p_web.add_argument("--effort", choices=list(EFFORTS), help="Initial reasoning effort")
+    p_web.add_argument("--approval", choices=list(APPROVAL_MODES), help="Initial tool approval mode")
+    p_web.add_argument("--keep-backend", action="store_true", help="Keep llama-server running in RAM when stopping the web server")
+    p_web.add_argument("--preload", action="store_true", help="Start loading Qwen4 immediately on launch")
+    p_web.add_argument("--no-open", action="store_true", help="Do not open a browser tab automatically")
+    p_web.set_defaults(func=cmd_web)
+
+    p_server = sub.add_parser("server", help="Run llama-server in the foreground (stops and frees RAM on Ctrl+C)")
+    p_server.add_argument("--host", default=None, help="Bind host override")
+    p_server.add_argument("--port", type=int, default=None, help="Bind port override")
+    p_server.set_defaults(func=cmd_server)
+
     return parser
 
 
-KNOWN_COMMANDS = {"run", "chat", "backend", "config", "sessions", "status", "doctor", "bench"}
+KNOWN_COMMANDS = {"run", "chat", "web", "server", "backend", "config", "sessions", "status", "doctor", "bench"}
 
 
 def main(argv: list[str] | None = None) -> int:

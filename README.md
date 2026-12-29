@@ -1,8 +1,11 @@
 # Foxilane
 
 A stdlib-only Python coding-agent harness built around **Qwen4-35B-A3B** running on a
-tuned local **llama.cpp** Vulkan server — with a clean, ANSI-themed terminal UI and
-automatic model unload on exit.
+tuned local **llama.cpp** Vulkan server — with a clean ANSI terminal UI, a built-in
+local browser chat (`foxilane web`), and `llama.cpp`-style owned process lifecycle so
+the 15.5 GB model never lingers in RAM.
+
+**Website:** https://saksham1jvd.github.io/foxilane/
 
 > Previously named `qwen4-harness`. The `qwen4` command launcher is kept as a
 > compatibility alias alongside `foxilane`.
@@ -15,9 +18,14 @@ Every backend flag is still configurable, and Foxilane itself only uses the Pyth
 
 ## What it does
 
-- **On-demand managed backend** — starts `llama-server` detached with an API key, waits
-  for health, logs cleanly, and **unloads the model from RAM automatically** when you
-  exit (`foxilane` `/exit`, `/quit`, `Ctrl+D`, or `Ctrl+C` twice).
+- **Two-mode `llama.cpp`-style backend** — by default (`foxilane`, `foxilane run`,
+  `foxilane web`), `llama-server` runs as an **owned** child bound with Linux
+  `PR_SET_PDEATHSIG=SIGTERM` so even a crash, closed terminal, or `kill -9` frees all
+  ~15.5 GB of RAM immediately. Or run `foxilane server` (foreground) / `foxilane backend start`
+  (detached) and clients attach to it automatically without stopping it on exit.
+- **Built-in local browser chat (`foxilane web`)** — stdlib-only web UI on
+  `http://127.0.0.1:4173` with streaming responses, collapsible thinking, tool cards,
+  interactive `ask` approvals, Stop cancellation, session history, and CSRF/Origin guards.
 - **Styled stdlib terminal UI** — rounded status banner, live prefill spinner, dimmed
   italic thinking block, streaming markdown, aligned tool cards, and word-wrapped
   tables (respects `NO_COLOR` and non-TTY piping).
@@ -30,15 +38,18 @@ Every backend flag is still configurable, and Foxilane itself only uses the Pyth
 - **Qwen4-specific sampling** — `"auto"` follows the model's recommended thinking and
   non-thinking settings, and template kwargs always satisfy the Qwen4 chat template.
 - **Diagnostics and measurement** — `doctor`, `status`, and live chat-endpoint
-  `bench` commands, plus a 124-test stdlib `unittest` suite.
+  `bench` commands, plus a 129-test stdlib `unittest` suite.
 
 ## Quick start
 
 ```bash
-# interactive REPL in the current directory (loads on start, unloads on exit)
+# interactive REPL in the current directory (owned child; unloads on exit/crash/kill -9)
 foxilane
 
-# one-shot prompt (auto-unloads if foxilane run started the backend)
+# local browser chat UI on http://127.0.0.1:4173 (loads model on demand)
+foxilane web
+
+# one-shot prompt (auto-unloads unless attached to a running foxilane server)
 foxilane run "Summarize the repository layout and how tests are run"
 
 # pick reasoning effort or approval mode for one invocation
@@ -48,11 +59,9 @@ foxilane run --approval ask "Add a README section and run the tests"
 # resume the most recent session for this directory
 foxilane run -c "Now run the new tests and fix any failures"
 
-# keep the server warm across invocations if you want
-foxilane --keep-backend
-
-# manage the server explicitly
-foxilane backend start
+# explicit server mode (clients attach automatically and leave it running)
+foxilane server              # foreground (Ctrl+C stops & frees RAM)
+foxilane backend start       # detached background server
 foxilane backend status
 foxilane backend logs -n 80
 foxilane backend stop
@@ -221,17 +230,19 @@ bin/foxilane                  primary launcher (repo-checkout aware)
 bin/qwen4                     compatibility alias -> foxilane
 docs/                         static Foxilane website (GitHub Pages ready)
 foxilane/
-  cli.py                      commands, REPL, auto-unload lifecycle, doctor, status, bench CLI
+  cli.py                      commands, REPL, server/owned lifecycle, doctor, status, bench CLI
+  web.py                      stdlib local browser chat server (SSE, CSRF, owner thread)
+  web_assets/                 browser chat UI (index.html, web.css, web.js)
   agent.py                    tool-calling loop, sampling, payloads, compaction integration
-  client.py                   SSE parser/accumulator, chat client, token counting
-  backend.py                  managed server lifecycle, health, logs, API key
+  client.py                   SSE parser/accumulator, cancellation, chat client, token counting
+  backend.py                  PR_SET_PDEATHSIG owned & detached llama-server lifecycle
   tools.py                    tool schemas and stdlib implementations
   compaction.py               deterministic atom-aware compaction
   config.py                   defaults, TOML rendering/loading/validation
   session.py                  JSON session store
   ui.py                       ANSI theme, rounded boxes, spinner, streaming markdown
   bench.py                    live benchmark workloads and report
-tests/                        unittest suite (124 tests)
+tests/                        unittest suite (129 tests)
 ```
 
 ## Development and tests

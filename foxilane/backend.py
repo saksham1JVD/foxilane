@@ -9,6 +9,7 @@ protected with a generated API key that only the harness reads.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import datetime as _dt
 import fcntl
 import json
@@ -51,6 +52,30 @@ _FLAG_NAMES = {
 
 def _now_iso() -> str:
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+_PR_SET_PDEATHSIG = 1
+
+
+def _make_pdeathsig_preexec(parent_pid: int) -> Callable[[], None] | None:
+    """Return a preexec_fn that kills llama-server when the spawning thread/process dies (Linux)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+    except OSError:
+        return None
+
+    def _preexec() -> None:
+        try:
+            libc.prctl(_PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+        except Exception:
+            return
+        # Close the fork-to-prctl race window if the parent already exited.
+        if os.getppid() != parent_pid:
+            os._exit(1)
+
+    return _preexec
 
 
 def _proc_starttime(pid: int) -> int | None:
@@ -403,15 +428,22 @@ class BackendManager:
         self,
         on_spawn: Callable[[dict[str, Any]], None] | None = None,
         timeout: float | None = None,
+        owned: bool = False,
     ) -> dict[str, Any]:
-        """Start the server and wait for /health. Caller normally uses ensure_ready."""
+        """Start the server and wait for /health.
+
+        When ``owned=True`` (llama-cli style), the child is bound to the
+        spawning thread/process via Linux ``PR_SET_PDEATHSIG=SIGTERM`` so even
+        a crash or ``kill -9`` cannot leave ``llama-server`` orphaned in RAM.
+        """
         with self._lock():
-            return self._start_locked(on_spawn=on_spawn, timeout=timeout)
+            return self._start_locked(on_spawn=on_spawn, timeout=timeout, owned=owned)
 
     def _start_locked(
         self,
         on_spawn: Callable[[dict[str, Any]], None] | None = None,
         timeout: float | None = None,
+        owned: bool = False,
     ) -> dict[str, Any]:
         ensure_dirs()
         existing = self.read_state()
@@ -457,12 +489,14 @@ class BackendManager:
         try:
             stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             logf.write(f"\n===== foxilane start {stamp} =====\n".encode())
+            preexec = _make_pdeathsig_preexec(os.getpid()) if owned else None
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=logf,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                preexec_fn=preexec,
                 env=env,
                 cwd=None,
             )
@@ -490,6 +524,8 @@ class BackendManager:
             "spec_draft_n_max": int(self.b.get("spec_draft_n_max", 2)),
             "log": str(self.log_file),
             "started_at": _now_iso(),
+            "owned": bool(owned),
+            "owner_pid": os.getpid() if owned else None,
             "cmd": cmd,
             "config_summary": {
                 "threads": self.b.get("threads"),
@@ -526,6 +562,7 @@ class BackendManager:
         on_spawn: Callable[[dict[str, Any]], None] | None = None,
         on_wait: Callable[[], None] | None = None,
         timeout: float | None = None,
+        owned: bool = False,
     ) -> dict[str, Any]:
         """Return state for a healthy backend, starting it if needed."""
         state = self.read_state()
@@ -536,7 +573,7 @@ class BackendManager:
                 return state  # type: ignore[return-value]
             if self._log_device_lost():
                 self.stop()
-                return self.start(on_spawn=on_spawn, timeout=timeout)
+                return self.start(on_spawn=on_spawn, timeout=timeout, owned=owned)
             if on_wait:
                 on_wait()
             with self._lock():
@@ -547,11 +584,11 @@ class BackendManager:
                         return state  # type: ignore[return-value]
                     if self._log_device_lost():
                         self._terminate(state or {})
-                        return self._start_locked(on_spawn=on_spawn, timeout=timeout)
+                        return self._start_locked(on_spawn=on_spawn, timeout=timeout, owned=owned)
                     return self._wait_ready(
                         state, timeout or float(self.b.get("startup_timeout", 180))  # type: ignore[arg-type]
                     )
-                return self._start_locked(on_spawn=on_spawn, timeout=timeout)
+                return self._start_locked(on_spawn=on_spawn, timeout=timeout, owned=owned)
 
         with self._lock():
             # Re-check under the lock: another process may have started it.
@@ -562,13 +599,13 @@ class BackendManager:
                     return state  # type: ignore[return-value]
                 if self._log_device_lost():
                     self._terminate(state or {})
-                    return self._start_locked(on_spawn=on_spawn, timeout=timeout)
+                    return self._start_locked(on_spawn=on_spawn, timeout=timeout, owned=owned)
                 if on_wait:
                     on_wait()
                 return self._wait_ready(
                     state, timeout or float(self.b.get("startup_timeout", 180))  # type: ignore[arg-type]
                 )
-            return self._start_locked(on_spawn=on_spawn, timeout=timeout)
+            return self._start_locked(on_spawn=on_spawn, timeout=timeout, owned=owned)
 
     def _terminate(self, state: dict[str, Any], timeout: float = 20.0) -> None:
         """Stop the recorded process (if still alive) and clear managed state."""
@@ -652,6 +689,8 @@ class BackendManager:
             safe_state = {k: v for k, v in state.items() if k != "api_key"}
         return {
             "managed": state is not None,
+            "owned": bool((state or {}).get("owned", False)),
+            "owner_pid": (state or {}).get("owner_pid"),
             "running": running,
             "healthy": healthy,
             "device_lost": device_lost,

@@ -163,6 +163,48 @@ class BackendManagerTests(unittest.TestCase):
         )
         self.assertTrue(self.mgr._log_device_lost())
 
+    def test_pdeathsig_kills_owned_child_when_parent_sigkilled(self) -> None:
+        import signal
+        import subprocess
+        import sys
+        import time
+
+        if not sys.platform.startswith("linux"):
+            self.skipTest("PR_SET_PDEATHSIG is Linux-only")
+        pid_file = self.root / "child.pid"
+        parent_code = (
+            "import os, subprocess, sys, time; "
+            "from foxilane.backend import _make_pdeathsig_preexec; "
+            f"p = subprocess.Popen(['sleep', '30'], preexec_fn=_make_pdeathsig_preexec(os.getpid()), start_new_session=True); "
+            f"open({str(pid_file)!r}, 'w').write(str(p.pid)); "
+            "time.sleep(30)"
+        )
+        parent = subprocess.Popen([sys.executable, "-c", parent_code])
+        deadline = time.monotonic() + 5.0
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pid_file.exists(), "child pid file was not written")
+        child_pid = int(pid_file.read_text().strip())
+        # Kill parent abruptly with SIGKILL (unblockable, no finally/atexit).
+        os.kill(parent.pid, signal.SIGKILL)
+        parent.wait(timeout=5)
+        # Verify kernel terminates child via PR_SET_PDEATHSIG.
+        alive = True
+        for _ in range(40):
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            stat_path = Path(f"/proc/{child_pid}/stat")
+            if stat_path.exists() and stat_path.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                alive = False
+                break
+            time.sleep(0.05)
+        if alive:
+            os.kill(child_pid, signal.SIGKILL)
+        self.assertFalse(alive, f"owned child PID {child_pid} survived parent SIGKILL")
+
 
 if __name__ == "__main__":
     unittest.main()
