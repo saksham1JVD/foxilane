@@ -307,7 +307,7 @@ class LlamaClient:
         if status == 401:
             raise ClientError(
                 "llama-server rejected the API key (HTTP 401). The backend may have been "
-                "restarted outside the harness; try: qwen4 backend restart"
+                "restarted outside the harness; try: foxilane backend restart"
             )
         if status == 503:
             raise ClientError(f"llama-server unavailable (HTTP 503): {prefix}{msg}")
@@ -318,7 +318,7 @@ class LlamaClient:
         ):
             raise ClientError(
                 f"llama-server GPU compute failed: {prefix}{msg}. The Vulkan device context may "
-                "have been lost after a GPU hang. Restart the backend with: qwen4 backend restart"
+                "have been lost after a GPU hang. Restart the backend with: foxilane backend restart"
             )
         raise ClientError(f"llama-server error (HTTP {status}): {prefix}{msg}")
 

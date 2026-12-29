@@ -1,4 +1,4 @@
-"""JSON session persistence for qwen4-harness."""
+"""JSON session persistence for foxilane."""
 
 from __future__ import annotations
 

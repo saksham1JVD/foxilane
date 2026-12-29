@@ -1,4 +1,4 @@
-"""The autonomous tool-calling loop for qwen4-harness."""
+"""The autonomous tool-calling loop for foxilane."""
 
 from __future__ import annotations
 
@@ -111,8 +111,8 @@ def parse_tool_arguments(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
 def build_system_prompt(cfg: dict[str, Any], cwd: str, compaction_note: str = "") -> str:
     cwd_display = os.path.abspath(os.path.expanduser(cwd))
     prompt = (
-        "You are Qwen4, an autonomous coding agent running on the user's machine through "
-        "qwen4-harness.\n\n"
+        "You are Foxilane, an autonomous coding agent powered by Qwen4 running on the user's machine through "
+        "foxilane.\n\n"
         f"Working directory: {cwd_display}\n"
         "Environment: Linux with bash and standard developer tools. Relative paths are resolved "
         "against the working directory.\n\n"

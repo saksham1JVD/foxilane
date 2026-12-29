@@ -5,9 +5,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-from qwen4_harness.client import StreamResult
-from qwen4_harness.tools import ToolOutcome
-from qwen4_harness.ui import (
+from foxilane.client import StreamResult
+from foxilane.tools import ToolOutcome
+from foxilane.ui import (
     ConsoleUI,
     Style,
     _StreamMarkdown,
@@ -30,7 +30,7 @@ class UiFormattingTests(unittest.TestCase):
     def test_render_box_borders_align_exactly(self) -> None:
         style = Style(True)
         box = render_box(
-            style.bold_cyan("◆ qwen4-harness") + " " + style.dim("v0.1.0"),
+            style.bold_cyan("◆ foxilane") + " " + style.dim("v0.1.0"),
             [
                 (style.dim("model"), "qwen4 · wolle-one-checkpoint-Q3_K_XL.gguf"),
                 (style.dim("runtime"), f"effort={style.cyan('low')}  approval={style.green('auto')}"),

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from qwen4_harness.compaction import (
+from foxilane.compaction import (
     NOTE_HEADER,
     build_note,
     compact_messages,

@@ -1,4 +1,4 @@
-"""Tool definitions and implementations for qwen4-harness.
+"""Tool definitions and implementations for foxilane.
 
 Only the standard library is used. Tool outputs are deliberately bounded: on
 this integrated GPU every extra token of prompt costs real prefill time.
@@ -239,7 +239,7 @@ def tool_run_shell(args: dict[str, Any], cwd: str, default_timeout: int = 120) -
     env = os.environ.copy()
     env.setdefault("PAGER", "cat")
     env.setdefault("GIT_PAGER", "cat")
-    env["QWEN4_HARNESS"] = "1"
+    env["FOXILANE"] = "1"
     proc = subprocess.Popen(
         ["/bin/bash", "-c", command],
         cwd=cwd,
@@ -624,7 +624,7 @@ def tool_web_fetch(args: dict[str, Any], cwd: str) -> ToolOutcome:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) qwen4-harness/0.1",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) foxilane/0.1",
             "Accept": "text/html,application/xhtml+xml,text/plain,application/json,*/*;q=0.8",
         },
     )

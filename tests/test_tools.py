@@ -8,9 +8,9 @@ import time
 import unittest
 from pathlib import Path
 
-from qwen4_harness.config import default_config
-from qwen4_harness.errors import ToolError
-from qwen4_harness.tools import (
+from foxilane.config import default_config
+from foxilane.errors import ToolError
+from foxilane.tools import (
     TOOL_SPECS,
     ToolOutcome,
     ToolRegistry,

@@ -838,7 +838,7 @@ class ConsoleUI:
         if self._reasoning_open:
             self._close_reasoning_before_content()
         if not self._wrote_content and self._out_styled:
-            self.err.write(f"\n  {self.style.bold_cyan('◆ qwen4')}\n")
+            self.err.write(f"\n  {self.style.bold_cyan('◆ foxilane')}\n")
             self.err.flush()
         if self._md is not None:
             self._md.feed(text)

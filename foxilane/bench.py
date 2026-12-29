@@ -45,7 +45,7 @@ _CODE_PROMPT = (
 _COUNT_PROMPT = "Count from 1 to 80, separated by single spaces. Output only the numbers."
 _TOOL_PROMPT = (
     "Use the write_file tool to write the exact text 'benchmark ok' to "
-    "/tmp/opencode/qwen4-bench-out.txt. Do not explain."
+    "/tmp/opencode/foxilane-bench-out.txt. Do not explain."
 )
 
 _WRITE_FILE_TOOL = next(t for t in TOOL_SPECS if t["function"]["name"] == "write_file")
@@ -209,7 +209,7 @@ def run_benchmark(
                 safe_state[key] = state[key]
     meta = {
         "created_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-        "harness": "qwen4-harness",
+        "harness": "foxilane",
         "platform": platform.platform(),
         "cpu_count": os.cpu_count(),
         "power_profile": _power_profile(),
@@ -253,7 +253,7 @@ def render_bench_report(result: dict[str, Any]) -> str:
     meta = result.get("metadata", {})
     backend = meta.get("backend", {})
     lines: list[str] = []
-    lines.append("qwen4-harness benchmark")
+    lines.append("foxilane benchmark")
     lines.append(
         f"model={backend.get('model', '?')}  ctx={backend.get('ctx_size', '?')}  "
         f"spec={backend.get('spec_type', '?')}/n={backend.get('spec_draft_n_max', '?')}  "

@@ -8,21 +8,21 @@ import unittest
 from pathlib import Path
 from typing import Any, Callable
 
-from qwen4_harness.agent import (
+from foxilane.agent import (
     Agent,
     build_system_prompt,
     effort_kwargs,
     parse_tool_arguments,
     resolve_sampling,
 )
-from qwen4_harness.cli import _handle_slash
-from qwen4_harness.client import StreamResult
-from qwen4_harness.compaction import NOTE_HEADER, estimate_messages_tokens, estimate_tokens_text
-from qwen4_harness.config import default_config
-from qwen4_harness.errors import ContextLengthError, HarnessError, SessionError
-from qwen4_harness.session import SessionStore
-from qwen4_harness.tools import TOOL_SPECS
-from qwen4_harness.ui import NullUI
+from foxilane.cli import _handle_slash
+from foxilane.client import StreamResult
+from foxilane.compaction import NOTE_HEADER, estimate_messages_tokens, estimate_tokens_text
+from foxilane.config import default_config
+from foxilane.errors import ContextLengthError, HarnessError, SessionError
+from foxilane.session import SessionStore
+from foxilane.tools import TOOL_SPECS
+from foxilane.ui import NullUI
 
 
 def _estimate_count(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, kwargs: dict[str, Any]) -> int:

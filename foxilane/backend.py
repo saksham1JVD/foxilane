@@ -1,4 +1,4 @@
-"""Managed llama.cpp server lifecycle for qwen4-harness.
+"""Managed llama.cpp server lifecycle for foxilane.
 
 The backend is started detached (own session / process group) so it keeps
 serving across CLI invocations and model loading only happens once. State is
@@ -263,7 +263,7 @@ class BackendManager:
                 text = fh.read().decode("utf-8", errors="replace")
         except OSError:
             return False
-        marker = "===== qwen4-harness start "
+        marker = "===== foxilane start "
         idx = text.rfind(marker)
         if idx >= 0:
             text = text[idx:]
@@ -391,7 +391,7 @@ class BackendManager:
                 raise BackendError(
                     f"llama-server did not become ready within {int(timeout)}s "
                     f"(last health response: {str(body)[:200]}). "
-                    f"It is still running as PID {state['pid']}; check: qwen4 backend logs\n"
+                    f"It is still running as PID {state['pid']}; check: foxilane backend logs\n"
                     + (f"--- last log lines ---\n{tail}" if tail else "")
                 )
             if on_wait:
@@ -456,7 +456,7 @@ class BackendManager:
         logf = open(self.log_file, "ab", buffering=0)
         try:
             stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            logf.write(f"\n===== qwen4-harness start {stamp} =====\n".encode())
+            logf.write(f"\n===== foxilane start {stamp} =====\n".encode())
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -670,7 +670,7 @@ class BackendManager:
             or self.b.get("spec_draft_n_max"),
             "log": str(self.log_file),
             "health": (
-                {"error": "Vulkan device lost; restart required (qwen4 backend restart)"}
+                {"error": "Vulkan device lost; restart required (foxilane backend restart)"}
                 if device_lost
                 else (health_body if not healthy else "ok")
             ),

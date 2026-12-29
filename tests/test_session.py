@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from qwen4_harness.errors import SessionError
-from qwen4_harness.session import SessionStore
+from foxilane.errors import SessionError
+from foxilane.session import SessionStore
 
 
 class SessionTests(unittest.TestCase):

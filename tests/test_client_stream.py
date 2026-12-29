@@ -8,8 +8,8 @@ import time
 import unittest
 from typing import Any
 
-from qwen4_harness.client import LlamaClient, StreamAccumulator, iter_sse
-from qwen4_harness.errors import ClientError, ContextLengthError
+from foxilane.client import LlamaClient, StreamAccumulator, iter_sse
+from foxilane.errors import ClientError, ContextLengthError
 
 
 class SseParserTests(unittest.TestCase):

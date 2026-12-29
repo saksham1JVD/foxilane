@@ -1,4 +1,4 @@
-"""Exception types used across qwen4-harness."""
+"""Exception types used across foxilane."""
 
 
 class HarnessError(Exception):

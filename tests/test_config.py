@@ -5,8 +5,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from qwen4_harness import config
-from qwen4_harness.errors import ConfigError
+from foxilane import config
+from foxilane.errors import ConfigError
 
 
 class ConfigTests(unittest.TestCase):

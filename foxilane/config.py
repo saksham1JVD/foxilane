@@ -1,4 +1,4 @@
-"""Configuration handling for qwen4-harness.
+"""Configuration handling for foxilane.
 
 All configuration lives in a single TOML file (XDG_CONFIG_HOME aware).
 Defaults target the Qwen4-35B-A3B TableFree Q3_K_XL model on the local
@@ -17,7 +17,7 @@ from typing import Any
 
 from .errors import ConfigError
 
-APP = "qwen4-harness"
+APP = "foxilane"
 
 
 def _xdg(var: str, default: str) -> Path:
@@ -40,14 +40,14 @@ DEFAULT_BINARY = "~/opt/llama.cpp-b13722/llama-b13722/llama-server"
 
 
 def default_binary() -> str:
-    env = os.environ.get("QWEN4_LLAMA_SERVER")
+    env = os.environ.get("FOXILANE_LLAMA_SERVER") or os.environ.get("QWEN4_LLAMA_SERVER")
     return os.path.abspath(os.path.expanduser(env)) if env else os.path.abspath(
         os.path.expanduser(DEFAULT_BINARY)
     )
 
 
 def find_default_model() -> str:
-    env = os.environ.get("QWEN4_MODEL")
+    env = os.environ.get("FOXILANE_MODEL") or os.environ.get("QWEN4_MODEL")
     if env:
         return os.path.abspath(os.path.expanduser(env))
     hits = [p for p in glob.glob(os.path.expanduser(MODEL_GLOB)) if os.path.isfile(p)]
@@ -111,9 +111,9 @@ def default_config() -> dict[str, Any]:
 
 
 DEFAULT_CONFIG_TEMPLATE = """\
-# qwen4-harness configuration
-# Edit this file or run: qwen4 config edit
-# Changes to [backend] take effect after: qwen4 backend restart
+# foxilane configuration
+# Edit this file or run: foxilane config edit
+# Changes to [backend] take effect after: foxilane backend restart
 
 [backend]
 # llama.cpp server binary and GGUF model
@@ -212,7 +212,7 @@ def render_default_toml(cfg: dict[str, Any] | None = None) -> str:
     # The template above is hand-maintained; if a user passes cfg to render a
     # custom file, fall back to a plain generated dump.
     if cfg:
-        return "# qwen4-harness configuration\n" + dump_toml(base)
+        return "# foxilane configuration\n" + dump_toml(base)
     return text
 
 

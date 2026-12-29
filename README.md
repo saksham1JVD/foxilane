@@ -1,20 +1,28 @@
-# qwen4-harness
+# Foxilane
 
 A stdlib-only Python coding-agent harness built around **Qwen4-35B-A3B** running on a
-tuned local **llama.cpp** Vulkan server.
+tuned local **llama.cpp** Vulkan server — with a clean, ANSI-themed terminal UI and
+automatic model unload on exit.
+
+> Previously named `qwen4-harness`. The `qwen4` command launcher is kept as a
+> compatibility alias alongside `foxilane`.
 
 It is tuned for the machine it was developed on — an Intel Core Ultra 5 125H with an
 Intel Arc iGPU and 24 GB of shared RAM — where the model is the TableFree
 `wolle-one-checkpoint-Q3_K_XL` GGUF (about 15.5 GB) served by llama.cpp build `b13722`.
-Every backend flag is still configurable, and the harness itself only uses the Python
+Every backend flag is still configurable, and Foxilane itself only uses the Python
 3.11+ standard library.
 
 ## What it does
 
-- **Managed backend** — starts `llama-server` detached with an API key, waits for health,
-  and reuses it across CLI invocations. Logs stay bounded; state lives under the XDG state dir.
+- **On-demand managed backend** — starts `llama-server` detached with an API key, waits
+  for health, logs cleanly, and **unloads the model from RAM automatically** when you
+  exit (`foxilane` `/exit`, `/quit`, `Ctrl+D`, or `Ctrl+C` twice).
+- **Styled stdlib terminal UI** — rounded status banner, live prefill spinner, dimmed
+  italic thinking block, streaming markdown, aligned tool cards, and word-wrapped
+  tables (respects `NO_COLOR` and non-TTY piping).
 - **Streaming agent loop** — OpenAI-compatible SSE client that assembles reasoning,
-  answer content and streamed tool calls, then executes tools and feeds results back.
+  answer content and streamed tool calls, with instant `Ctrl+C` turn cancellation.
 - **Seven local tools** — `run_shell`, `read_file`, `write_file`, `edit_file`,
   `find_files`, `grep`, and `web_fetch`, with bounded outputs and approval policies.
 - **Persistent sessions** — resume by ID or `latest`; atomic JSON writes with private
@@ -22,45 +30,48 @@ Every backend flag is still configurable, and the harness itself only uses the P
 - **Qwen4-specific sampling** — `"auto"` follows the model's recommended thinking and
   non-thinking settings, and template kwargs always satisfy the Qwen4 chat template.
 - **Diagnostics and measurement** — `doctor`, `status`, and live chat-endpoint
-  `bench` commands, plus a stdlib `unittest` suite.
+  `bench` commands, plus a 124-test stdlib `unittest` suite.
 
 ## Quick start
 
 ```bash
-# interactive REPL in the current directory (starts the backend on first use)
-qwen4
+# interactive REPL in the current directory (loads on start, unloads on exit)
+foxilane
 
-# one-shot prompt
-qwen4 run "Summarize the repository layout and how tests are run"
+# one-shot prompt (auto-unloads if foxilane run started the backend)
+foxilane run "Summarize the repository layout and how tests are run"
 
 # pick reasoning effort or approval mode for one invocation
-qwen4 run --effort off "Count from 1 to 20"
-qwen4 run --approval ask "Add a README section and run the tests"
+foxilane run --effort off "Count from 1 to 20"
+foxilane run --approval ask "Add a README section and run the tests"
 
 # resume the most recent session for this directory
-qwen4 run -c "Now run the new tests and fix any failures"
+foxilane run -c "Now run the new tests and fix any failures"
+
+# keep the server warm across invocations if you want
+foxilane --keep-backend
 
 # manage the server explicitly
-qwen4 backend start
-qwen4 backend status
-qwen4 backend logs -n 80
-qwen4 backend stop
+foxilane backend start
+foxilane backend status
+foxilane backend logs -n 80
+foxilane backend stop
 ```
 
-The launcher is installed at `~/.local/bin/qwen4` (a symlink to
-`~/Work/qwen4-harness/bin/qwen4`). `python3 -m qwen4_harness` works from the repository too.
+The launcher is installed at `~/.local/bin/foxilane` (with `~/.local/bin/qwen4` kept as
+a compatibility alias). `python3 -m foxilane` works from the repository too.
 
 The first backend start takes roughly a minute on this machine while the 15.5 GB model
-loads. Later prompts reuse the same process; the backend stays running after `qwen4`
-exits until you run `qwen4 backend stop`.
+loads. Pressing `Ctrl+C` once during a turn cancels the generation; at the prompt,
+pressing `Ctrl+C` twice within 3 seconds (or typing `/exit`) exits and frees system RAM.
 
 ## Commands
 
 ### Agent
 
 ```
-qwen4 [run] [options] [prompt...]     run one prompt (or read stdin); streams answer to stdout
-qwen4 chat [options]                  interactive REPL (default with no arguments on a TTY)
+foxilane [run] [options] [prompt...]  run one prompt (or read stdin); streams answer to stdout
+foxilane chat [options]               interactive REPL (default with no arguments on a TTY)
 ```
 
 Options:
@@ -74,6 +85,7 @@ Options:
 | `--approval {auto,ask,never}` | Approval policy override for this run |
 | `--max-tokens N` | Maximum tokens generated per model call |
 | `--show-reasoning` / `--no-show-reasoning` | Show/hide thinking on stderr when interactive |
+| `--keep-backend` | Keep `llama-server` loaded in RAM after exiting |
 | `-v`, `--verbose` | Show more tool output |
 | `-q`, `--quiet` | Hide info notices and per-step stats |
 
@@ -84,46 +96,46 @@ REPL slash commands: `/help`, `/new [title]`, `/resume <id|latest>`, `/sessions`
 ### Backend
 
 ```
-qwen4 backend start        start if needed and wait for /health
-qwen4 backend stop         stop the managed server (restores optional power profile)
-qwen4 backend restart      stop + start (reloads the model)
-qwen4 backend status [--json]
-qwen4 backend logs [-n N] [-f]
+foxilane backend start        start if needed and wait for /health
+foxilane backend stop         stop the managed server (restores optional power profile)
+foxilane backend restart      stop + start (reloads the model)
+foxilane backend status [--json]
+foxilane backend logs [-n N] [-f]
 ```
 
 The server listens on `127.0.0.1:18080` by default and requires the generated key from
-`~/.local/state/qwen4-harness/api_key`. `qwen4 backend status` never prints the key.
+`~/.local/state/foxilane/api_key`. `foxilane backend status` never prints the key.
 
 ### Config, sessions, diagnostics, benchmarks
 
 ```
-qwen4 config path | init [--force] | show | edit | summary
-qwen4 sessions path | list [--json] | show ID [--json] [--full] | rm ID [--yes]
-qwen4 status [--json]
-qwen4 doctor [--json]
-qwen4 bench [--runs N] [--workloads prefill,decode,code,toolcall,reasoning]
-           [--output PATH] [--no-save] [--json] [-q]
-qwen4 --version
+foxilane config path | init [--force] | show | edit | summary
+foxilane sessions path | list [--json] | show ID [--json] [--full] | rm ID [--yes]
+foxilane status [--json]
+foxilane doctor [--json]
+foxilane bench [--runs N] [--workloads prefill,decode,code,toolcall,reasoning]
+               [--output PATH] [--no-save] [--json] [-q]
+foxilane --version
 ```
 
 `bench` drives the real `/v1/chat/completions` endpoint with `cache_prompt=false` and
 `temperature=0`, so it includes the Qwen4 chat template, tool schemas, and MTP
 speculative decoding. Results are saved as JSON under
-`~/.local/share/qwen4-harness/benchmarks/` unless `--no-save` is passed.
+`~/.local/share/foxilane/benchmarks/` unless `--no-save` is passed.
 
 ## Configuration
 
-`qwen4 config init` writes a commented `~/.config/qwen4-harness/config.toml`; partial files
-are merged over built-in defaults. `qwen4 config edit` opens it in `$VISUAL`/`$EDITOR` and
+`foxilane config init` writes a commented `~/.config/foxilane/config.toml`; partial files
+are merged over built-in defaults. `foxilane config edit` opens it in `$VISUAL`/`$EDITOR` and
 validates it afterwards.
 
 ### `[backend]` defaults
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `binary` | `~/opt/llama.cpp-b13722/llama-b13722/llama-server` | Override with `QWEN4_LLAMA_SERVER` |
-| `model` | discovered TableFree `wolle-one-checkpoint-Q3_K_XL.gguf` | Override with `QWEN4_MODEL` |
-| `alias` | `"qwen4"` | Model name sent by the harness |
+| `binary` | `~/opt/llama.cpp-b13722/llama-b13722/llama-server` | Override with `FOXILANE_LLAMA_SERVER` (or `QWEN4_LLAMA_SERVER`) |
+| `model` | discovered TableFree `wolle-one-checkpoint-Q3_K_XL.gguf` | Override with `FOXILANE_MODEL` (or `QWEN4_MODEL`) |
+| `alias` | `"qwen4"` | Model name sent to `llama-server` |
 | `host`, `port` | `"127.0.0.1"`, `18080` | Server is protected by an API key file |
 | `gpu_layers` | `99` | Full Vulkan offload |
 | `ctx_size` | `32768` | q8_0 KV cache; 16384 is a lighter fallback |
@@ -180,7 +192,7 @@ and tells the model to continue read-only.
 
 ## Sessions and compaction
 
-Sessions are saved under `~/.local/share/qwen4-harness/sessions/<id>.json` with mode `0600`
+Sessions are saved under `~/.local/share/foxilane/sessions/<id>.json` with mode `0600`
 and atomic replacement. They record the working directory, title, messages, compaction
 summary, compaction count, and cumulative stats.
 
@@ -195,19 +207,21 @@ a context-length error, the agent compacts more aggressively and retries (up to 
 
 | Path | Purpose |
 | --- | --- |
-| `~/.config/qwen4-harness/config.toml` | Configuration |
-| `~/.local/state/qwen4-harness/backend.json` | Managed server state (contains key; mode 0600) |
-| `~/.local/state/qwen4-harness/api_key` | llama-server API key file (mode 0600) |
-| `~/.local/state/qwen4-harness/logs/llama-server.log` | Server log |
-| `~/.local/share/qwen4-harness/sessions/` | Saved sessions |
-| `~/.local/share/qwen4-harness/benchmarks/` | Benchmark JSON results |
+| `~/.config/foxilane/config.toml` | Configuration |
+| `~/.local/state/foxilane/backend.json` | Managed server state (contains key; mode 0600) |
+| `~/.local/state/foxilane/api_key` | llama-server API key file (mode 0600) |
+| `~/.local/state/foxilane/logs/llama-server.log` | Server log |
+| `~/.local/share/foxilane/sessions/` | Saved sessions |
+| `~/.local/share/foxilane/benchmarks/` | Benchmark JSON results |
 
 Source layout:
 
 ```
-bin/qwen4                     launcher (repo-checkout aware)
-qwen4_harness/
-  cli.py                      commands, REPL, doctor, status, bench CLI
+bin/foxilane                  primary launcher (repo-checkout aware)
+bin/qwen4                     compatibility alias -> foxilane
+docs/                         static Foxilane website (GitHub Pages ready)
+foxilane/
+  cli.py                      commands, REPL, auto-unload lifecycle, doctor, status, bench CLI
   agent.py                    tool-calling loop, sampling, payloads, compaction integration
   client.py                   SSE parser/accumulator, chat client, token counting
   backend.py                  managed server lifecycle, health, logs, API key
@@ -215,21 +229,20 @@ qwen4_harness/
   compaction.py               deterministic atom-aware compaction
   config.py                   defaults, TOML rendering/loading/validation
   session.py                  JSON session store
-  ui.py                       terminal streaming and approval prompts
+  ui.py                       ANSI theme, rounded boxes, spinner, streaming markdown
   bench.py                    live benchmark workloads and report
-tests/                        unittest suite (114 tests)
+tests/                        unittest suite (124 tests)
 ```
 
 ## Development and tests
 
 ```bash
-cd ~/Work/qwen4-harness
 python3 -m unittest discover -s tests -v
 ```
 
 The suite is offline: it uses stdlib fake HTTP/SSE servers and scripted model clients.
-Live checks are done with `qwen4 doctor`, `qwen4 backend start`, `qwen4 run ...`, and
-`qwen4 bench ...`.
+Live checks are done with `foxilane doctor`, `foxilane backend start`, `foxilane run ...`, and
+`foxilane bench ...`.
 
 ## Performance and hardware caveats
 

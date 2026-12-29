@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAUNCHER = ROOT / "bin" / "qwen4"
+LAUNCHER = ROOT / "bin" / "foxilane"
 
 
 def _free_port() -> int:
@@ -36,7 +36,7 @@ class CliTests(unittest.TestCase):
             }
         )
         self.port = _free_port()
-        cfg_path = self.config_home / "qwen4-harness" / "config.toml"
+        cfg_path = self.config_home / "foxilane" / "config.toml"
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(f"[backend]\nport = {self.port}\n", encoding="utf-8")
 
@@ -57,7 +57,7 @@ class CliTests(unittest.TestCase):
     def test_version_and_help(self) -> None:
         ver = self.cli("--version")
         self.assertEqual(ver.returncode, 0)
-        self.assertIn("qwen4-harness 0.1.0", ver.stdout)
+        self.assertIn("foxilane 0.1.0", ver.stdout)
         helptext = self.cli("--help")
         self.assertEqual(helptext.returncode, 0)
         for word in ("run", "chat", "backend", "config", "sessions", "doctor", "bench", "status"):
@@ -68,7 +68,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(path_out.returncode, 0)
         self.assertEqual(
             Path(path_out.stdout.strip()),
-            self.config_home / "qwen4-harness" / "config.toml",
+            self.config_home / "foxilane" / "config.toml",
         )
         show = self.cli("config", "show")
         self.assertEqual(show.returncode, 0)
@@ -126,7 +126,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(any(c["name"] == "memory" for c in checks))
 
     def test_doctor_reports_invalid_config_as_json(self) -> None:
-        cfg_path = self.config_home / "qwen4-harness" / "config.toml"
+        cfg_path = self.config_home / "foxilane" / "config.toml"
         cfg_path.write_text("[backend\nport = 1", encoding="utf-8")
         res = self.cli("doctor", "--json")
         self.assertEqual(res.returncode, 1)
@@ -141,7 +141,7 @@ class CliTests(unittest.TestCase):
         path_res = self.cli("sessions", "path")
         self.assertEqual(path_res.returncode, 0)
         sessions_dir = Path(path_res.stdout.strip())
-        self.assertEqual(sessions_dir, self.data_home / "qwen4-harness" / "sessions")
+        self.assertEqual(sessions_dir, self.data_home / "foxilane" / "sessions")
         empty = self.cli("sessions", "list", "--json")
         self.assertEqual(empty.returncode, 0)
         self.assertEqual(json.loads(empty.stdout), [])
@@ -226,7 +226,7 @@ class CliTests(unittest.TestCase):
 
     def test_slash_compact_target_parsing_helpers(self) -> None:
         # Parser construction itself stays importable and stable.
-        from qwen4_harness.cli import build_parser
+        from foxilane.cli import build_parser
 
         parser = build_parser()
         args = parser.parse_args(["run", "--effort", "off", "-C", "/tmp", "hello", "world"])
@@ -244,7 +244,7 @@ class CliTests(unittest.TestCase):
 
     def test_chat_unloads_backend_on_exit_and_double_ctrl_c(self) -> None:
         from unittest.mock import MagicMock, patch
-        from qwen4_harness import cli
+        from foxilane import cli
 
         def make_fake_mgr() -> MagicMock:
             mgr = MagicMock()
@@ -310,7 +310,7 @@ class CliTests(unittest.TestCase):
 
     def test_run_stops_backend_only_when_it_started_it(self) -> None:
         from unittest.mock import MagicMock, patch
-        from qwen4_harness import cli
+        from foxilane import cli
 
         fake_agent = MagicMock()
         fake_agent.run_turn.return_value = MagicMock(stop_reason="stop")

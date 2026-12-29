@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from qwen4_harness.backend import BackendManager, _port_free, _proc_starttime
-from qwen4_harness.config import default_config
-from qwen4_harness.errors import BackendError
+from foxilane.backend import BackendManager, _port_free, _proc_starttime
+from foxilane.config import default_config
+from foxilane.errors import BackendError
 
 
 class BackendManagerTests(unittest.TestCase):
@@ -142,21 +142,21 @@ class BackendManagerTests(unittest.TestCase):
     def test_device_lost_detection_only_for_current_run(self) -> None:
         self.mgr.log_file.parent.mkdir(parents=True, exist_ok=True)
         self.mgr.log_file.write_text(
-            "===== qwen4-harness start old =====\n"
+            "===== foxilane start old =====\n"
             "E ggml_vulkan: device lost on Vulkan0\n",
             encoding="utf-8",
         )
         self.assertTrue(self.mgr._log_device_lost())
         self.mgr.log_file.write_text(
-            "===== qwen4-harness start old =====\n"
+            "===== foxilane start old =====\n"
             "E ggml_vulkan: device lost on Vulkan0\n"
-            "===== qwen4-harness start new =====\n"
+            "===== foxilane start new =====\n"
             "I healthy run\n",
             encoding="utf-8",
         )
         self.assertFalse(self.mgr._log_device_lost())
         self.mgr.log_file.write_text(
-            "===== qwen4-harness start new =====\n"
+            "===== foxilane start new =====\n"
             "I decoding fine\n"
             "E ggml_vulkan: device lost on Vulkan0\n",
             encoding="utf-8",

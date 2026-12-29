@@ -22,7 +22,7 @@ With the default config (`ctx=32768`, `parallel=1`, `threads=4`, `batch=1024`, `
 
 | Metric | Observed range | Notes |
 | --- | --- | --- |
-| Cold backend startup | `55–95 s` | Measured `60.1 s`, `62.3 s`, `77.2 s`, `86.8 s` across `qwen4 backend start` runs |
+| Cold backend startup | `55–95 s` | Measured `60.1 s`, `62.3 s`, `77.2 s`, `86.8 s` across `foxilane backend start` runs |
 | Available RAM after load | `1.3–3.3 GiB` | With desktop apps open; zram swap used `~1.0–1.2 GiB` |
 | Live prompt prefill (`SERIALIZE_SUBMISSIONS=1`) | `~24–28 tok/s` | 1375-tok fresh prompt: `28.4 tok/s`; 702-tok follow-up: `23.6 tok/s` |
 | Live decode (`MTP n=2`, `effort=off`) | `~4.4–5.2 tok/s` | Up to `~6–10 tok/s` on favorable short bursts in A/B runs |
@@ -63,10 +63,10 @@ kernel watchdog.
 
 The harness also compensates if a hang ever happens anyway:
 - `BackendManager._log_device_lost()` scans the current server run's log slice so
-  `qwen4 backend status`, `qwen4 doctor`, and `ensure_ready()` detect lost Vulkan contexts
+  `foxilane backend status`, `foxilane doctor`, and `ensure_ready()` detect lost Vulkan contexts
   and restart automatically.
 - `LlamaClient` recognizes HTTP 500 `Compute error.` / `device lost` /
-  `failed to process speculative batch` and prints a `qwen4 backend restart` hint.
+  `failed to process speculative batch` and prints a `foxilane backend restart` hint.
 
 ## Live Autonomous Coding Task (Default Config)
 
@@ -87,9 +87,9 @@ Outcome: exit code `0`, wall `4m06s`, 3/3 unit tests passed. The model fixed bot
 quantity-weighted average price in `add_item` and replaced the arbitrary `+ 0.004` offset
 in `total_value` with `+ 1e-9`.
 
-## `qwen4 bench` Live Run (Pre-Serialization Baseline)
+## `foxilane bench` Live Run (Pre-Serialization Baseline)
 
-Saved at `~/.local/share/qwen4-harness/benchmarks/bench-20261227-014027.json`
+Saved under `benchmarks/bench-20261227-014027.json` (from the pre-rename `qwen4-harness` run)
 (`ctx=32768`, `b=1024/ub=512`, `draft-mtp/n=2`, `power=performance`, `runs=1`,
 `cache_prompt=false`, `temperature=0`, **without** `GGML_VK_SERIALIZE_SUBMISSIONS=1`;
 7 fence expirations were logged during this run):
@@ -167,10 +167,10 @@ counting) without the lower acceptance / extra verification cost seen with `n=3`
 These live checks were deferred because the laptop was discharging at `10%` battery with
 only `3.1 GiB` RAM available (another `llama-server` from Hermes was running):
 
-- Re-run `qwen4 bench --runs 2` under `GGML_VK_SERIALIZE_SUBMISSIONS=1` on AC power to
+- Re-run `foxilane bench --runs 2` under `GGML_VK_SERIALIZE_SUBMISSIONS=1` on AC power to
   capture serialized multi-run ranges.
 - Longer (10+ min) mixed-workload stability soak with `GGML_VK_SERIALIZE_SUBMISSIONS=1`
   to confirm zero fence expirations under heavier prefill bursts (`>=1500` tokens).
 - Live CLI spot checks for `-c` session resume, `--effort low --show-reasoning`,
   `--approval never`, and interactive `/compact` (all already covered offline by the
-  114-test unit suite).
+  124-test unit suite).

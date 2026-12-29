@@ -1,4 +1,4 @@
-"""Command line interface for qwen4-harness (command: qwen4)."""
+"""Command line interface for foxilane (command: foxilane)."""
 
 from __future__ import annotations
 
@@ -203,7 +203,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         text = " ".join(args.prompt)
     else:
         if sys.stdin.isatty():
-            eprint('error: no prompt given. Use: qwen4 run "your request" (or pipe text on stdin).')
+            eprint('error: no prompt given. Use: foxilane run "your request" (or pipe text on stdin).')
             return 2
         text = sys.stdin.read()
     if not text.strip():
@@ -353,7 +353,7 @@ def _print_welcome_banner(agent: Agent, mgr: BackendManager, cfg: dict[str, Any]
             f"ctx={style.cyan(ctx_label)}",
         ),
     ]
-    title = f"{style.bold_cyan('◆ qwen4-harness')} {style.dim('v' + __version__)}"
+    title = f"{style.bold_cyan('◆ foxilane')} {style.dim('v' + __version__)}"
     eprint("")
     eprint(render_box(title, rows, width=width, style=style, right_tag=right_tag))
     tip = "Type /help for commands · /exit or Ctrl+C×2 to quit & unload"
@@ -373,7 +373,7 @@ def _print_session_status(agent: Agent, store: SessionStore, mgr: BackendManager
             backend_plain = f"running & healthy at {binfo['base_url']} (PID {binfo['pid']})"
             backend_disp = f"{style.green('●')} {backend_plain}" if style.enabled else backend_plain
         elif binfo["running"] and binfo.get("device_lost"):
-            backend_plain = f"Vulkan device lost (PID {binfo['pid']}); restart with: qwen4 backend restart"
+            backend_plain = f"Vulkan device lost (PID {binfo['pid']}); restart with: foxilane backend restart"
             backend_disp = f"{style.red('▲')} {backend_plain}" if style.enabled else backend_plain
         elif binfo["running"]:
             backend_plain = f"running but not healthy yet at {binfo['base_url']} (PID {binfo['pid']})"
@@ -662,16 +662,16 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
         if style.enabled:
             _print_welcome_banner(agent, mgr, cfg, style)
-            prompt = f"{style.rl_wrap('1;36', 'qwen4')}{style.rl_wrap('2', ' › ')}"
+            prompt = f"{style.rl_wrap('1;36', 'foxilane')}{style.rl_wrap('2', ' › ')}"
         else:
             eprint(
-                f"qwen4 · session {session['id']} · {agent.cwd} · effort={agent.effort_mode} "
+                f"foxilane · session {session['id']} · {agent.cwd} · effort={agent.effort_mode} "
                 f"· approval={agent.approval_mode}"
             )
             eprint(
                 "Type /help for commands, /exit (or Ctrl+C twice) to quit and unload the model."
             )
-            prompt = "qwen4> "
+            prompt = "foxilane> "
 
         last_prompt_sigint: float | None = None
         while True:
@@ -800,7 +800,7 @@ def cmd_backend(args: argparse.Namespace) -> int:
         if info["healthy"]:
             stateword = "running and healthy"
         elif info["running"] and info.get("device_lost"):
-            stateword = "running but Vulkan device lost (run: qwen4 backend restart)"
+            stateword = "running but Vulkan device lost (run: foxilane backend restart)"
         elif info["running"]:
             stateword = "running (not ready/health check failed)"
         elif info["port_in_use"]:
@@ -1145,7 +1145,7 @@ def run_doctor(cfg: dict[str, Any] | None, cfg_error: str | None) -> list[dict[s
             _check(
                 "warn",
                 "backend",
-                f"Vulkan device lost in PID {info['pid']}; run: qwen4 backend restart "
+                f"Vulkan device lost in PID {info['pid']}; run: foxilane backend restart "
                 "(ensured auto-restarts next start)",
             )
         )
@@ -1300,12 +1300,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="qwen4",
+        prog="foxilane",
         description=(
             "Autonomous coding agent harness for Qwen4-35B-A3B on a local llama.cpp Vulkan backend."
         ),
     )
-    parser.add_argument("--version", action="version", version=f"qwen4-harness {__version__}")
+    parser.add_argument("--version", action="version", version=f"foxilane {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
 
     def add_agent_options(p: argparse.ArgumentParser) -> None:
@@ -1325,7 +1325,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("prompt", nargs="*", help="Prompt text (reads stdin if omitted)")
     p_run.set_defaults(func=cmd_run)
 
-    p_chat = sub.add_parser("chat", help="Interactive REPL (default when qwen4 is run with no arguments)")
+    p_chat = sub.add_parser("chat", help="Interactive REPL (default when foxilane is run with no arguments)")
     add_agent_options(p_chat)
     p_chat.set_defaults(func=cmd_chat)
 
@@ -1375,7 +1375,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench = sub.add_parser("bench", help="Benchmark the running backend through the chat API")
     p_bench.add_argument("--runs", type=int, default=1, help="Repetitions per workload (default 1)")
     p_bench.add_argument("--workloads", help="Comma-separated subset of: prefill,decode,code,toolcall,reasoning")
-    p_bench.add_argument("--output", help="Path for the JSON result (default: under ~/.local/share/qwen4-harness/benchmarks)")
+    p_bench.add_argument("--output", help="Path for the JSON result (default: under ~/.local/share/foxilane/benchmarks)")
     p_bench.add_argument("--no-save", action="store_true")
     p_bench.add_argument("--json", action="store_true")
     p_bench.add_argument("-q", "--quiet", action="store_true", help="Hide progress messages")
@@ -1404,7 +1404,7 @@ def main(argv: list[str] | None = None) -> int:
             if raw[0] in ("-h", "--help", "--version"):
                 pass
             else:
-                # Convenience: `qwen4 "fix the tests"` or `qwen4 --effort low "hi"` -> run
+                # Convenience: `foxilane "fix the tests"` or `foxilane --effort low "hi"` -> run
                 raw = ["run"] + raw
         args = parser.parse_args(raw)
         if not hasattr(args, "func"):
