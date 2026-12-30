@@ -48,7 +48,10 @@
             <span class="bc-state" id="backendStateText">Offline</span>
             <span class="bc-pid" id="backendPid"></span>
           </div>
-          <div class="bc-model" id="backendModel">qwen4 · Q3_K_XL</div>
+          <div class="bc-model-row">
+            <div class="bc-model" id="backendModel">No model selected</div>
+            <button class="link-btn" id="switchModelBtn" type="button">Switch</button>
+          </div>
           <div class="bc-error" id="backendError" hidden></div>
           <div class="bc-actions">
             <button class="mini-btn primary" id="backendToggleBtn" type="button">Load model</button>
@@ -80,7 +83,7 @@
       <main class="chat-main">
         <header class="topbar">
           <div class="topbar-left">
-            <button class="icon-btn mobile-only" id="openSidebarBtn" type="button" aria-label="Open sidebar">☰</button>
+            <button class="icon-btn" id="toggleSidebarBtn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">◧</button>
             <div class="session-head">
               <div class="session-title" id="sessionTitle">New session</div>
               <form class="cwd-form" id="cwdForm" title="Working directory for tools">
@@ -129,6 +132,44 @@
           </form>
         </div>
       </main>
+    </div>
+
+    <div class="modal-backdrop" id="modelModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modelModalTitle">
+        <div class="modal-head">
+          <div>
+            <h2 id="modelModalTitle">Choose a local model</h2>
+            <p class="modal-sub" id="modelModalSub">Select a GGUF checkpoint from your machine to launch Foxilane with.</p>
+          </div>
+          <button class="icon-btn" id="closeModelModalBtn" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-tools">
+          <input class="modal-search" id="modelSearch" type="search" placeholder="Filter local .gguf models…" aria-label="Filter models" />
+          <label class="ctrl-pill">
+            <span>Spec</span>
+            <select id="specTypeSelect" aria-label="Speculative decoding">
+              <option value="auto">auto</option>
+              <option value="draft-mtp">draft-mtp</option>
+              <option value="none">none</option>
+            </select>
+          </label>
+        </div>
+        <div class="model-list" id="modelList"></div>
+        <div class="custom-model-row">
+          <input class="modal-search" id="customModelInput" type="text" placeholder="Or enter a custom path to a .gguf file…" aria-label="Custom GGUF path" />
+        </div>
+        <div class="modal-foot">
+          <label class="save-check">
+            <input type="checkbox" id="persistModelCheck" checked />
+            <span>Save as default</span>
+          </label>
+          <div class="modal-actions">
+            <button class="mini-btn" id="cancelModelBtn" type="button">Cancel</button>
+            <button class="mini-btn" id="useModelBtn" type="button">Use model</button>
+            <button class="send-btn" id="useLoadModelBtn" type="button">Use &amp; load</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

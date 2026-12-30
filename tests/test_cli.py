@@ -264,6 +264,7 @@ class CliTests(unittest.TestCase):
         mgr1 = make_fake_mgr()
         with (
             patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "_maybe_pick_or_apply_model"),
             patch.object(cli, "BackendManager", return_value=mgr1),
             patch.object(cli, "prepare_agent", return_value=(fake_agent, MagicMock(), fake_agent.session)),
             patch("builtins.input", side_effect=["/exit"]),
@@ -276,6 +277,7 @@ class CliTests(unittest.TestCase):
         mgr2 = make_fake_mgr()
         with (
             patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "_maybe_pick_or_apply_model"),
             patch.object(cli, "BackendManager", return_value=mgr2),
             patch.object(cli, "prepare_agent", return_value=(fake_agent, MagicMock(), fake_agent.session)),
             patch("builtins.input", side_effect=["/exit"]),
@@ -288,6 +290,7 @@ class CliTests(unittest.TestCase):
         mgr3 = make_fake_mgr()
         with (
             patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "_maybe_pick_or_apply_model"),
             patch.object(cli, "BackendManager", return_value=mgr3),
             patch.object(cli, "prepare_agent", return_value=(fake_agent, MagicMock(), fake_agent.session)),
             patch("builtins.input", side_effect=[KeyboardInterrupt(), KeyboardInterrupt()]),
@@ -301,6 +304,7 @@ class CliTests(unittest.TestCase):
         mgr4.status_info.return_value = {"running": False, "healthy": False, "base_url": "http://127.0.0.1:1"}
         with (
             patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "_maybe_pick_or_apply_model"),
             patch.object(cli, "BackendManager", return_value=mgr4),
             patch.object(cli, "prepare_agent", side_effect=KeyboardInterrupt()),
         ):
@@ -312,6 +316,7 @@ class CliTests(unittest.TestCase):
         mgr5 = make_fake_mgr(owned=False)
         with (
             patch.object(cli, "load_config", return_value={"backend": {"model": "m", "ctx_size": 32768}, "chat": {}}),
+            patch.object(cli, "_maybe_pick_or_apply_model"),
             patch.object(cli, "BackendManager", return_value=mgr5),
             patch.object(cli, "prepare_agent", return_value=(fake_agent, MagicMock(), fake_agent.session)),
             patch("builtins.input", side_effect=["/exit"]),

@@ -25,7 +25,11 @@ Every backend flag is still configurable, and Foxilane itself only uses the Pyth
   (detached) and clients attach to it automatically without stopping it on exit.
 - **Built-in local browser chat (`foxilane web`)** — stdlib-only web UI on
   `http://127.0.0.1:4173` with streaming responses, collapsible thinking, tool cards,
-  interactive `ask` approvals, Stop cancellation, session history, and CSRF/Origin guards.
+  interactive `ask` approvals, Stop cancellation, collapsible sidebar, model switcher,
+  session history, and CSRF/Origin guards.
+- **Multi-model discovery & picker (`foxilane models`)** — finds local `.gguf` checkpoints
+  across Hugging Face cache, `~/models`, `~/ai-models`, and `~/.lmstudio/models`, sums
+  split shards, detects MTP support, and prompts on first launch.
 - **Styled stdlib terminal UI** — rounded status banner, live prefill spinner, dimmed
   italic thinking block, streaming markdown, aligned tool cards, and word-wrapped
   tables (respects `NO_COLOR` and non-TTY piping).
@@ -38,7 +42,7 @@ Every backend flag is still configurable, and Foxilane itself only uses the Pyth
 - **Qwen4-specific sampling** — `"auto"` follows the model's recommended thinking and
   non-thinking settings, and template kwargs always satisfy the Qwen4 chat template.
 - **Diagnostics and measurement** — `doctor`, `status`, and live chat-endpoint
-  `bench` commands, plus a 129-test stdlib `unittest` suite.
+  `bench` commands, plus a 135-test stdlib `unittest` suite.
 
 ## Quick start
 
@@ -238,11 +242,12 @@ foxilane/
   backend.py                  PR_SET_PDEATHSIG owned & detached llama-server lifecycle
   tools.py                    tool schemas and stdlib implementations
   compaction.py               deterministic atom-aware compaction
+  models.py                   local GGUF discovery, split-shard sizing & MTP detection
   config.py                   defaults, TOML rendering/loading/validation
   session.py                  JSON session store
   ui.py                       ANSI theme, rounded boxes, spinner, streaming markdown
   bench.py                    live benchmark workloads and report
-tests/                        unittest suite (129 tests)
+tests/                        unittest suite (135 tests)
 ```
 
 ## Development and tests

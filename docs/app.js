@@ -288,6 +288,10 @@
       `# launch local browser chat UI at http://127.0.0.1:4173`,
       `foxilane web`,
       ``,
+      `# discover, pick, or switch local GGUF models`,
+      `foxilane models`,
+      `foxilane -m <model-name-or-path>`,
+      ``,
       `# one-shot prompt (auto-unloads when done)`,
       `foxilane run "Summarize the repo layout and run tests"`,
       ``,
@@ -364,20 +368,98 @@
     el.addEventListener("click", () => copyText(el.dataset.copy));
   });
 
-  // Mobile nav
-  const menuBtn = document.getElementById("menuBtn");
-  const mobileMenu = document.getElementById("mobileMenu");
-  menuBtn.addEventListener("click", () => {
-    const open = mobileMenu.hasAttribute("hidden");
-    mobileMenu.toggleAttribute("hidden", !open);
-    menuBtn.setAttribute("aria-expanded", String(open));
+  // Collapsible docs sidebar (desktop collapse + mobile drawer)
+  const siteLayout = document.getElementById("siteLayout");
+  const sidebarToggleBtn = document.getElementById("sidebarToggleBtn");
+  const sidebarCloseBtn = document.getElementById("sidebarCloseBtn");
+  const sidebarBackdrop = document.getElementById("sidebarBackdrop");
+  const sidebarLinks = Array.from(document.querySelectorAll(".doc-sb-link[data-section]"));
+  const mobileQuery = window.matchMedia("(max-width: 980px)");
+  const SIDEBAR_KEY = "foxilane.docsSidebarCollapsed";
+
+  const readCollapsedPref = () => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const saveCollapsedPref = (collapsed) => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+    } catch {
+      // ignore storage failures
+    }
+  };
+  const syncSidebarAria = () => {
+    if (!siteLayout || !sidebarToggleBtn) return;
+    const expanded = mobileQuery.matches
+      ? siteLayout.classList.contains("sidebar-open")
+      : !siteLayout.classList.contains("sidebar-collapsed");
+    sidebarToggleBtn.setAttribute("aria-expanded", String(expanded));
+  };
+  const closeMobileSidebar = () => {
+    if (!siteLayout) return;
+    siteLayout.classList.remove("sidebar-open");
+    syncSidebarAria();
+  };
+  const toggleSidebar = () => {
+    if (!siteLayout) return;
+    if (mobileQuery.matches) {
+      siteLayout.classList.toggle("sidebar-open");
+    } else {
+      const collapsed = siteLayout.classList.toggle("sidebar-collapsed");
+      saveCollapsedPref(collapsed);
+    }
+    syncSidebarAria();
+  };
+
+  if (siteLayout && readCollapsedPref()) {
+    siteLayout.classList.add("sidebar-collapsed");
+  }
+  syncSidebarAria();
+  if (sidebarToggleBtn) sidebarToggleBtn.addEventListener("click", toggleSidebar);
+  if (sidebarCloseBtn) sidebarCloseBtn.addEventListener("click", toggleSidebar);
+  if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+  mobileQuery.addEventListener?.("change", () => {
+    closeMobileSidebar();
+    syncSidebarAria();
   });
-  mobileMenu.querySelectorAll("a").forEach((a) => {
-    a.addEventListener("click", () => {
-      mobileMenu.setAttribute("hidden", "");
-      menuBtn.setAttribute("aria-expanded", "false");
+  sidebarLinks.forEach((link) => {
+    link.addEventListener("click", () => {
+      if (mobileQuery.matches) closeMobileSidebar();
     });
   });
+
+  // Scroll-spy for sidebar section links
+  const sectionIds = sidebarLinks.map((a) => a.dataset.section).filter(Boolean);
+  const sectionEls = sectionIds
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  let spyRaf = 0;
+  const updateActiveSection = () => {
+    spyRaf = 0;
+    let current = "top";
+    const y = window.scrollY + 140;
+    for (const el of sectionEls) {
+      if (el.id === "top") continue;
+      if (el.getBoundingClientRect().top + window.scrollY <= y) {
+        current = el.id;
+      }
+    }
+    for (const link of sidebarLinks) {
+      const on = link.dataset.section === current;
+      link.classList.toggle("active", on);
+      if (on) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    }
+  };
+  const scheduleSpy = () => {
+    if (!spyRaf) spyRaf = requestAnimationFrame(updateActiveSection);
+  };
+  updateActiveSection();
+  window.addEventListener("scroll", scheduleSpy, { passive: true });
+  window.addEventListener("hashchange", scheduleSpy);
 
   // Scroll reveal (progressive enhancement so sections can never stay hidden)
   document.documentElement.classList.add("js-reveal");

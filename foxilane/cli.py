@@ -35,9 +35,17 @@ from .config import (
     ensure_dirs,
     load_config,
     render_default_toml,
+    save_config,
     write_default_config,
 )
 from .errors import BackendError, ConfigError, HarnessError, SessionError
+from .models import (
+    discover_models,
+    format_model_list,
+    model_total_bytes,
+    resolve_model_choice,
+    resolve_spec_type,
+)
 from .session import SessionStore
 from .tools import TOOL_SPECS
 from .ui import (
@@ -70,6 +78,124 @@ def client_from_state(cfg: dict[str, Any], state: dict[str, Any]) -> LlamaClient
     )
 
 
+def _system_ram_gib() -> float:
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                parts = line.split()
+                if len(parts) >= 2:
+                    return int(parts[1]) / (1024**2)
+    except OSError:
+        pass
+    return 0.0
+
+
+def _model_size_note(model_path: str) -> str:
+    total, shards = model_total_bytes(os.path.abspath(os.path.expanduser(model_path)))
+    if total <= 0:
+        return ""
+    gib = total / (1024**3)
+    part_str = f", {shards} parts" if shards > 1 else ""
+    return f"~{gib:.1f} GiB{part_str}"
+
+
+def _apply_model_selection(
+    cfg: dict[str, Any],
+    model_ref: str,
+    spec_type: str | None = None,
+    persist: bool = False,
+) -> dict[str, Any]:
+    models = discover_models(str(cfg["backend"].get("model") or ""))
+    chosen = resolve_model_choice(model_ref, models)
+    cfg["backend"]["model"] = chosen["path"]
+    cfg["backend"]["alias"] = chosen["alias"]
+    if spec_type is not None:
+        cfg["backend"]["spec_type"] = resolve_spec_type(spec_type, chosen)
+    else:
+        cfg["backend"]["spec_type"] = resolve_spec_type("auto", chosen)
+    if persist:
+        save_config(cfg)
+    return chosen
+
+
+def _prompt_model_choice(cfg: dict[str, Any], style: Style, save_default: bool = True) -> dict[str, Any] | None:
+    """Interactive terminal model picker shown on first launch or --pick-model."""
+    models = discover_models(str(cfg["backend"].get("model") or ""))
+    if not models:
+        return None
+    total_ram = _system_ram_gib()
+    width = term_width(default=80, minimum=48, maximum=96)
+    eprint("")
+    eprint(style.bold_cyan("◆ Choose a model for Foxilane") if style.enabled else "Choose a model for Foxilane:")
+    for idx, m in enumerate(models, 1):
+        size_str = f"{m['size_gib']:.2f} GiB"
+        extras = []
+        if m["shards"] > 1:
+            extras.append(f"{m['shards']} parts")
+        if m["supports_mtp"]:
+            extras.append("MTP")
+        tight = bool(total_ram and m["size_gib"] > total_ram * 0.78)
+        if tight:
+            extras.append("tight RAM")
+        meta = f"[{size_str}" + (f" · {' · '.join(extras)}" if extras else "") + "]"
+        mark = "*" if m["active"] else " "
+        num = f"{idx:>2}."
+        lbl = truncate_visible(m["label"], max(20, width - len(meta) - 10))
+        if style.enabled:
+            meta_styled = style.yellow(meta) if tight else style.dim(meta)
+            num_styled = style.bold_cyan(num)
+            mark_styled = style.green(mark) if m["active"] else mark
+            eprint(f"  {mark_styled} {num_styled} {lbl}  {meta_styled}")
+        else:
+            eprint(f"  {mark} {num} {lbl}  {meta}")
+    eprint("")
+    prompt = f"Select model [1-{len(models)}, path, or Enter for 1]: "
+    try:
+        raw = input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        eprint("")
+        raise KeyboardInterrupt
+    choice = raw or "1"
+    chosen = resolve_model_choice(choice, models)
+    cfg["backend"]["model"] = chosen["path"]
+    cfg["backend"]["alias"] = chosen["alias"]
+    cfg["backend"]["spec_type"] = resolve_spec_type("auto", chosen)
+    if save_default:
+        save_config(cfg)
+        eprint(
+            style.dim(f"  › Saved default model to {CONFIG_FILE}")
+            if style.enabled
+            else f"Saved default model to {CONFIG_FILE}"
+        )
+    return chosen
+
+
+def _maybe_pick_or_apply_model(
+    args: argparse.Namespace, cfg: dict[str, Any], style: Style, interactive_ok: bool, first_launch: bool
+) -> None:
+    explicit_model = getattr(args, "model", None)
+    explicit_spec = getattr(args, "spec_type", None)
+    pick_flag = bool(getattr(args, "pick_model", False))
+    env_model = os.environ.get("FOXILANE_MODEL") or os.environ.get("QWEN4_MODEL")
+    if explicit_model:
+        chosen = _apply_model_selection(cfg, str(explicit_model), spec_type=explicit_spec, persist=False)
+        eprint(
+            style.dim(f"  › Using model: {chosen['label']} ({chosen['size_gib']:.2f} GiB)")
+            if style.enabled
+            else f"Using model: {chosen['label']} ({chosen['size_gib']:.2f} GiB)"
+        )
+        return
+    if explicit_spec:
+        models = discover_models(str(cfg["backend"].get("model") or ""))
+        cur = next((m for m in models if m["active"]), None) or {"recommended_spec_type": "none"}
+        cfg["backend"]["spec_type"] = resolve_spec_type(explicit_spec, cur)
+    if interactive_ok and (pick_flag or (first_launch and not env_model)):
+        chosen = _prompt_model_choice(cfg, style, save_default=True)
+        if chosen and explicit_spec:
+            cfg["backend"]["spec_type"] = resolve_spec_type(explicit_spec, chosen)
+            save_config(cfg)
+
+
 def ensure_backend_interactive(
     cfg: dict[str, Any], mgr: BackendManager, owned: bool = False
 ) -> dict[str, Any]:
@@ -80,10 +206,12 @@ def ensure_backend_interactive(
         eprint("Waiting for llama-server to finish loading (first load is slow on this iGPU)...")
     elif not info["port_in_use"]:
         model_name = os.path.basename(str(cfg["backend"]["model"]))
+        size_note = _model_size_note(str(cfg["backend"]["model"]))
+        size_part = f", {size_note}" if size_note else ""
         mode = "owned" if owned else "detached server"
         eprint(
-            f"Starting llama-server ({model_name}, {mode}) on {mgr.base_url}; "
-            "first load usually takes 50-90s on this iGPU..."
+            f"Starting llama-server ({model_name}{size_part}, {mode}) on {mgr.base_url}; "
+            "first load usually takes 30-90s on this iGPU..."
         )
     try:
         state = mgr.ensure_ready(owned=owned)
@@ -205,7 +333,7 @@ def _stop_backend_safely(mgr: BackendManager, style: Style, quiet: bool = False)
 
 # ------------------------------------------------------------------------ run
 def cmd_run(args: argparse.Namespace) -> int:
-    cfg = load_config()
+    cfg = load_config(create=False)
     if args.prompt:
         text = " ".join(args.prompt)
     else:
@@ -218,6 +346,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 2
     ui = make_ui(cfg, args)
     style = Style(should_color(sys.stderr))
+    try:
+        _maybe_pick_or_apply_model(args, cfg, style, interactive_ok=False, first_launch=False)
+    except HarnessError as exc:
+        eprint(f"error: {exc}")
+        return 1
     mgr = BackendManager(cfg)
     keep_backend = bool(getattr(args, "keep_backend", False))
     try:
@@ -279,6 +412,8 @@ _HELP_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("/effort [level]", "Show or set reasoning (off|low|high|xhigh)"),
             ("/approval [mode]", "Show or set approvals (auto|ask|never)"),
+            ("/models", "List discovered local GGUF models"),
+            ("/model [choice]", "Show or switch the active model"),
             ("/verbose [on|off]", "Toggle full tool output"),
             ("/tools", "List tools and approval policies"),
             ("/status", "Show session, context and backend status"),
@@ -609,6 +744,41 @@ def _handle_slash(agent: Agent, store: SessionStore, mgr: BackendManager, line: 
         lead = style.green("✓") + " " if style.enabled else ""
         print(f"{lead}verbose tool output: {'on' if agent.ui.verbose else 'off'}")
         return True
+    if cmd == "/models":
+        models = discover_models(str(agent.backend_cfg.get("model") or ""))
+        print(format_model_list(models))
+        return True
+    if cmd == "/model":
+        if not arg:
+            cur = os.path.basename(str(agent.backend_cfg.get("model") or ""))
+            print(f"model: {cur} (alias={agent.backend_cfg.get('alias')}, spec={agent.backend_cfg.get('spec_type')})")
+            print("usage: /model <number|name|path>  (see /models)")
+            return True
+        try:
+            chosen = _apply_model_selection(agent.cfg, arg, persist=True)
+        except HarnessError as exc:
+            print(f"{style.red('error:')} {exc}" if style.enabled else f"error: {exc}")
+            return True
+        mgr.b = agent.cfg["backend"]
+        cur_state = mgr.read_state()
+        if cur_state and not cur_state.get("owned", False):
+            print(
+                f"Saved default model: {chosen['label']} ({chosen['size_gib']:.2f} GiB). "
+                "Restart the detached `foxilane server` to load it."
+            )
+            return True
+        print(f"Switching model to {chosen['label']} ({chosen['size_gib']:.2f} GiB)...")
+        try:
+            mgr.stop()
+            new_state = mgr.ensure_ready(owned=True)
+            agent.client = client_from_state(agent.cfg, new_state)
+            print(
+                f"{style.green('✓') + ' ' if style.enabled else ''}Model ready: "
+                f"{chosen['label']} (PID {new_state.get('pid')})"
+            )
+        except HarnessError as exc:
+            print(f"{style.red('error:')} {exc}" if style.enabled else f"error: {exc}")
+        return True
     if cmd == "/title":
         if not arg:
             print(f"title: {agent.session.get('title') or '(untitled)'}")
@@ -624,11 +794,23 @@ def _handle_slash(agent: Agent, store: SessionStore, mgr: BackendManager, line: 
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
-    cfg = load_config()
+    first_launch = not CONFIG_FILE.exists()
+    cfg = load_config(create=False)
     ui = make_ui(cfg, args)
     style = Style(should_color(sys.stderr))
-    mgr = BackendManager(cfg)
     keep_backend = bool(getattr(args, "keep_backend", False))
+    try:
+        interactive_ok = sys.stdin.isatty() and sys.stderr.isatty()
+        _maybe_pick_or_apply_model(
+            args, cfg, style, interactive_ok=interactive_ok, first_launch=first_launch
+        )
+    except HarnessError as exc:
+        eprint(f"error: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        eprint("\n" + (style.yellow("  ▲ cancelled") if style.enabled else "[cancelled]"))
+        return 130
+    mgr = BackendManager(cfg)
 
     is_main = threading.current_thread() is threading.main_thread()
     prev_term = None
@@ -762,9 +944,23 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
 # -------------------------------------------------------------------- backend
 def cmd_backend(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    mgr = BackendManager(cfg)
+    first_launch = not CONFIG_FILE.exists()
+    cfg = load_config(create=False)
+    style = Style(should_color(sys.stderr))
     action = args.backend_action
+    if action == "start":
+        try:
+            interactive_ok = sys.stdin.isatty() and sys.stderr.isatty()
+            _maybe_pick_or_apply_model(
+                args, cfg, style, interactive_ok=interactive_ok, first_launch=first_launch
+            )
+        except HarnessError as exc:
+            eprint(f"error: {exc}")
+            return 1
+        except KeyboardInterrupt:
+            eprint("\n[cancelled]")
+            return 130
+    mgr = BackendManager(cfg)
     if action == "start":
         info = mgr.status_info()
         if info["running"] and info["healthy"]:
@@ -775,9 +971,11 @@ def cmd_backend(args: argparse.Namespace) -> int:
         elif info["running"]:
             print("llama-server is still loading; waiting for it to become ready...")
         else:
+            size_note = _model_size_note(str(cfg["backend"]["model"]))
+            size_part = f" ({size_note})" if size_note else ""
             print(
-                f"Starting llama-server on {mgr.base_url} with {cfg['backend']['model']} "
-                "(this loads ~15.5 GB; usually 50-90s on this iGPU)...",
+                f"Starting llama-server on {mgr.base_url} with {cfg['backend']['model']}{size_part} "
+                "(usually 30-90s on this iGPU)...",
                 flush=True,
             )
         t0 = time.monotonic()
@@ -1133,16 +1331,17 @@ def run_doctor(cfg: dict[str, Any] | None, cfg_error: str | None) -> list[dict[s
         checks.append(_check("ok", "server binary", f"{binary} · {ver[:120]}"))
 
     model = os.path.abspath(os.path.expanduser(str(b["model"])))
+    model_gib = 0.0
     if not os.path.isfile(model):
-        checks.append(_check("fail", "model", f"not found: {model}"))
+        checks.append(_check("fail", "model", f"not found: {model} (run: foxilane models select)"))
     else:
-        size = os.path.getsize(model)
-        gib = size / (1024**3)
-        if size < 1_000_000_000:
-            checks.append(_check("fail", "model", f"{model} is only {gib:.2f} GiB; expected ~14.45 GiB Q3_K_XL"))
+        size, shards = model_total_bytes(model)
+        model_gib = size / (1024**3)
+        shard_note = f", {shards} parts" if shards > 1 else ""
+        if size < 50_000_000:
+            checks.append(_check("fail", "model", f"{model} is only {model_gib:.2f} GiB; looks too small for a GGUF model"))
         else:
-            lvl = "ok" if 12 <= gib <= 17 else "warn"
-            checks.append(_check(lvl, "model", f"{model} ({gib:.2f} GiB)"))
+            checks.append(_check("ok", "model", f"{model} ({model_gib:.2f} GiB{shard_note})"))
 
     mmproj = str(b.get("mmproj") or "").strip()
     if mmproj:
@@ -1208,10 +1407,11 @@ def run_doctor(cfg: dict[str, Any] | None, cfg_error: str | None) -> list[dict[s
                 meminfo[key] = int(parts[0])  # kB
         total_gib = meminfo.get("MemTotal", 0) / (1024**2)
         avail_gib = meminfo.get("MemAvailable", 0) / (1024**2)
-        if total_gib and total_gib < 18:
-            checks.append(_check("fail", "memory", f"{total_gib:.1f} GiB total, {avail_gib:.1f} GiB available — the 15.5 GB model needs ~24 GB shared RAM"))
-        elif avail_gib and avail_gib < 16.5 and not info["healthy"]:
-            checks.append(_check("warn", "memory", f"{total_gib:.1f} GiB total, only {avail_gib:.1f} GiB currently available; stop other heavy apps before loading"))
+        needed_gib = model_gib + 1.5 if model_gib else 4.0
+        if total_gib and model_gib and total_gib < model_gib:
+            checks.append(_check("warn", "memory", f"{total_gib:.1f} GiB total, {avail_gib:.1f} GiB available — selected model is {model_gib:.1f} GiB (may swap heavily)"))
+        elif avail_gib and avail_gib < needed_gib and not info["healthy"]:
+            checks.append(_check("warn", "memory", f"{total_gib:.1f} GiB total, only {avail_gib:.1f} GiB currently available (selected model ~{model_gib:.1f} GiB); close heavy apps or pick a smaller model"))
         else:
             checks.append(_check("ok", "memory", f"{total_gib:.1f} GiB total, {avail_gib:.1f} GiB currently available"))
     except OSError:
@@ -1324,21 +1524,85 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_models(args: argparse.Namespace) -> int:
+    cfg = load_config(create=False)
+    style = Style(should_color(sys.stdout))
+    action = getattr(args, "models_action", None) or "list"
+    if action == "list":
+        models = discover_models(str(cfg["backend"].get("model") or ""))
+        if getattr(args, "json", False):
+            print(json.dumps(models, indent=2, ensure_ascii=False))
+            return 0
+        print(format_model_list(models))
+        return 0
+    if action == "use":
+        try:
+            chosen = _apply_model_selection(
+                cfg,
+                str(args.model),
+                spec_type=getattr(args, "spec_type", None),
+                persist=True,
+            )
+        except HarnessError as exc:
+            eprint(f"error: {exc}")
+            return 1
+        print(
+            f"Default model set to: {chosen['label']} ({chosen['size_gib']:.2f} GiB, "
+            f"spec_type={cfg['backend']['spec_type']})"
+        )
+        print(f"Saved: {CONFIG_FILE}")
+        return 0
+    if action == "select":
+        if not (sys.stdin.isatty() and sys.stderr.isatty()):
+            eprint("error: `foxilane models select` requires an interactive terminal.")
+            return 2
+        try:
+            chosen = _prompt_model_choice(cfg, style, save_default=True)
+        except HarnessError as exc:
+            eprint(f"error: {exc}")
+            return 1
+        except KeyboardInterrupt:
+            eprint("\n[cancelled]")
+            return 130
+        if chosen is None:
+            eprint("error: no local .gguf models found.")
+            return 1
+        print(f"Selected: {chosen['label']} ({chosen['size_gib']:.2f} GiB, spec_type={cfg['backend']['spec_type']})")
+        return 0
+    eprint(f"error: unknown models action {action}")
+    return 2
+
+
 def cmd_server(args: argparse.Namespace) -> int:
     """Run llama-server in the foreground (exact llama-server lifecycle)."""
-    cfg = load_config()
+    first_launch = not CONFIG_FILE.exists()
+    cfg = load_config(create=False)
     if getattr(args, "host", None):
         cfg["backend"]["host"] = str(args.host)
     if getattr(args, "port", None):
         cfg["backend"]["port"] = int(args.port)
-    mgr = BackendManager(cfg)
     style = Style(should_color(sys.stderr))
+    try:
+        interactive_ok = sys.stdin.isatty() and sys.stderr.isatty()
+        _maybe_pick_or_apply_model(
+            args, cfg, style, interactive_ok=interactive_ok, first_launch=first_launch
+        )
+    except HarnessError as exc:
+        eprint(f"error: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        eprint("\n[cancelled]")
+        return 130
+    mgr = BackendManager(cfg)
     info = mgr.status_info()
     if info["running"] and info["healthy"]:
         print(f"llama-server is already running (PID {info['pid']}) at {info['base_url']}.")
         return 0
+    size_note = _model_size_note(str(cfg["backend"]["model"]))
+    size_part = f" ({size_note})" if size_note else ""
     print(
-        f"Starting foreground Foxilane server on {mgr.base_url} "
+        f"Starting foreground Foxilane server on {mgr.base_url} with "
+        f"{os.path.basename(str(cfg['backend']['model']))}{size_part} "
         "(Ctrl+C stops and unloads the model immediately)...",
         flush=True,
     )
@@ -1393,8 +1657,10 @@ def cmd_web(args: argparse.Namespace) -> int:
             keep_backend=bool(args.keep_backend),
             open_browser=not bool(args.no_open),
             preload=bool(args.preload),
+            model=getattr(args, "model", None),
+            spec_type=getattr(args, "spec_type", None),
         )
-    except OSError as exc:
+    except (OSError, HarnessError) as exc:
         eprint(f"error: could not start web server on http://{args.host}:{args.port}: {exc}")
         return 1
 
@@ -1420,6 +1686,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--show-reasoning", action=argparse.BooleanOptionalAction, default=None, help="Show or hide thinking tokens on stderr")
         p.add_argument("-v", "--verbose", action="store_true", help="Show more tool output")
         p.add_argument("-q", "--quiet", action="store_true", help="Hide per-step stats and info notices")
+        p.add_argument("-m", "--model", default=None, help="Local GGUF model path, name fragment, or index from `foxilane models`")
+        p.add_argument("--spec-type", choices=["auto", "draft-mtp", "none"], default=None, help="Speculative decoding mode override")
+        p.add_argument("--pick-model", action="store_true", help="Prompt to choose a local GGUF model before starting")
         p.add_argument("--keep-backend", action="store_true", help="Keep llama-server running in RAM after exiting")
 
     p_run = sub.add_parser("run", help="Run one prompt non-interactively (streams answer to stdout)")
@@ -1433,7 +1702,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_backend = sub.add_parser("backend", help="Manage the llama-server backend")
     bsub = p_backend.add_subparsers(dest="backend_action", metavar="<action>", required=True)
-    bsub.add_parser("start", help="Start llama-server (if not already running) and wait until ready")
+    p_bstart = bsub.add_parser("start", help="Start llama-server (if not already running) and wait until ready")
+    p_bstart.add_argument("-m", "--model", default=None, help="Local GGUF model path, name fragment, or index")
+    p_bstart.add_argument("--spec-type", choices=["auto", "draft-mtp", "none"], default=None)
+    p_bstart.add_argument("--pick-model", action="store_true")
     bsub.add_parser("stop", help="Stop the managed llama-server")
     bsub.add_parser("restart", help="Restart llama-server (reloads the model)")
     p_bstat = bsub.add_parser("status", help="Show backend process/health status")
@@ -1489,6 +1761,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("-C", "--cwd", help="Initial working directory for tools")
     p_web.add_argument("--effort", choices=list(EFFORTS), help="Initial reasoning effort")
     p_web.add_argument("--approval", choices=list(APPROVAL_MODES), help="Initial tool approval mode")
+    p_web.add_argument("-m", "--model", default=None, help="Local GGUF model path, name fragment, or index")
+    p_web.add_argument("--spec-type", choices=["auto", "draft-mtp", "none"], default=None)
     p_web.add_argument("--keep-backend", action="store_true", help="Keep llama-server running in RAM when stopping the web server")
     p_web.add_argument("--preload", action="store_true", help="Start loading Qwen4 immediately on launch")
     p_web.add_argument("--no-open", action="store_true", help="Do not open a browser tab automatically")
@@ -1497,12 +1771,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_server = sub.add_parser("server", help="Run llama-server in the foreground (stops and frees RAM on Ctrl+C)")
     p_server.add_argument("--host", default=None, help="Bind host override")
     p_server.add_argument("--port", type=int, default=None, help="Bind port override")
+    p_server.add_argument("-m", "--model", default=None, help="Local GGUF model path, name fragment, or index")
+    p_server.add_argument("--spec-type", choices=["auto", "draft-mtp", "none"], default=None)
+    p_server.add_argument("--pick-model", action="store_true")
     p_server.set_defaults(func=cmd_server)
+
+    p_models = sub.add_parser("models", help="List, select, or switch local GGUF models")
+    msub = p_models.add_subparsers(dest="models_action", metavar="<action>", required=False)
+    p_mlist = msub.add_parser("list", help="List discovered local GGUF models")
+    p_mlist.add_argument("--json", action="store_true")
+    p_muse = msub.add_parser("use", help="Save a model as the default in config.toml")
+    p_muse.add_argument("model", help="1-based index, name fragment, or full path to a .gguf file")
+    p_muse.add_argument("--spec-type", choices=["auto", "draft-mtp", "none"], default=None)
+    msub.add_parser("select", help="Interactively choose and save the default model")
+    p_models.set_defaults(func=cmd_models)
 
     return parser
 
 
-KNOWN_COMMANDS = {"run", "chat", "web", "server", "backend", "config", "sessions", "status", "doctor", "bench"}
+KNOWN_COMMANDS = {"run", "chat", "web", "server", "models", "backend", "config", "sessions", "status", "doctor", "bench"}
 
 
 def main(argv: list[str] | None = None) -> int:

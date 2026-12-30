@@ -31,6 +31,23 @@
   let pollTimer = null;
   let waitTimer = null;
   let toastTimer = null;
+  let discoveredModels = [];
+  let totalRamGib = 0;
+  let selectedModelPath = "";
+  let firstLaunchPrompted = false;
+  let lastSessionsSig = "";
+  let lastBackendSig = "";
+  let scrollRaf = 0;
+  let resizeRaf = 0;
+  const appShell = document.querySelector(".app-shell");
+
+  const modelModal = el("modelModal");
+  const modelList = el("modelList");
+  const modelSearch = el("modelSearch");
+  const customModelInput = el("customModelInput");
+  const specTypeSelect = el("specTypeSelect");
+  const persistModelCheck = el("persistModelCheck");
+  const modelModalSub = el("modelModalSub");
 
   function showToast(msg) {
     toastEl.textContent = msg;
@@ -96,21 +113,22 @@
     return html || "";
   }
 
-  function bindCopyButtons(root) {
-    root.querySelectorAll(".code-copy").forEach((btn) => {
-      if (btn.dataset.bound) return;
-      btn.dataset.bound = "1";
-      btn.addEventListener("click", async () => {
-        const code = btn.closest(".code-block")?.querySelector("code")?.textContent || "";
-        try {
-          await navigator.clipboard.writeText(code);
-          btn.textContent = "Copied";
-          setTimeout(() => (btn.textContent = "Copy"), 1200);
-        } catch {
-          showToast("Copy failed");
-        }
-      });
-    });
+  // Event delegation for code copy buttons (avoids re-binding on every streamed token)
+  messagesEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".code-copy");
+    if (!btn) return;
+    const code = btn.closest(".code-block")?.querySelector("code")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(code);
+      btn.textContent = "Copied";
+      setTimeout(() => (btn.textContent = "Copy"), 1200);
+    } catch {
+      showToast("Copy failed");
+    }
+  });
+
+  function bindCopyButtons(_root) {
+    /* handled via event delegation on messagesEl */
   }
 
   async function api(path, opts = {}) {
@@ -133,8 +151,17 @@
     return data;
   }
 
-  function scrollBottom() {
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+  function isNearBottom() {
+    return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
+  }
+
+  function scrollBottom(force = false) {
+    if (!force && !isNearBottom()) return;
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    });
   }
 
   function setBusy(busy) {
@@ -146,32 +173,38 @@
 
   function renderBackend(b) {
     if (!b) return;
-    statusDot.className = `status-dot ${b.state || "offline"}`;
-    const labels = {
-      ready: "Ready",
-      loading: b.load_elapsed ? `Loading… ${b.load_elapsed}s` : "Loading…",
-      offline: "Offline",
-      device_lost: "GPU lost",
-      error: "Error",
-    };
-    backendStateText.textContent = labels[b.state] || b.state;
-    backendPid.textContent = b.pid ? `PID ${b.pid}` : "";
-    backendModel.textContent = `${b.alias || "qwen4"} · ${b.model || "Q3_K_XL"}`;
-    if (b.error) {
-      backendError.textContent = b.error;
-      backendError.hidden = false;
-    } else {
-      backendError.hidden = true;
-    }
-    if (b.running || b.starting) {
-      backendToggleBtn.textContent = "Unload model";
-      backendToggleBtn.className = "mini-btn danger";
-    } else {
-      backendToggleBtn.textContent = "Load model";
-      backendToggleBtn.className = "mini-btn primary";
+    const sig = `${b.state}|${b.load_elapsed || ""}|${b.pid || ""}|${b.alias || ""}|${b.model || ""}|${b.error || ""}|${b.running}|${b.starting}`;
+    if (sig !== lastBackendSig) {
+      lastBackendSig = sig;
+      statusDot.className = `status-dot ${b.state || "offline"}`;
+      const labels = {
+        ready: "Ready",
+        loading: b.load_elapsed ? `Loading… ${b.load_elapsed}s` : "Loading…",
+        offline: "Offline",
+        device_lost: "GPU lost",
+        error: "Error",
+      };
+      backendStateText.textContent = labels[b.state] || b.state;
+      backendPid.textContent = b.pid ? `PID ${b.pid}` : "";
+      backendModel.textContent = `${b.alias || "qwen4"} · ${b.model || "local GGUF"}`;
+      if (b.error) {
+        backendError.textContent = b.error;
+        backendError.hidden = false;
+      } else {
+        backendError.hidden = true;
+      }
+      if (b.running || b.starting) {
+        backendToggleBtn.textContent = "Unload model";
+        backendToggleBtn.className = "mini-btn danger";
+      } else {
+        backendToggleBtn.textContent = "Load model";
+        backendToggleBtn.className = "mini-btn primary";
+      }
     }
     clearTimeout(pollTimer);
-    pollTimer = setTimeout(refreshStateQuietly, b.state === "loading" ? 1800 : 8000);
+    if (!document.hidden) {
+      pollTimer = setTimeout(refreshStateQuietly, b.state === "loading" ? 2000 : 10000);
+    }
   }
 
   function renderContext(ctx) {
@@ -186,6 +219,9 @@
   }
 
   function renderSessions(sessions, currentId) {
+    const sig = `${currentId || ""}|` + (sessions || []).map((s) => `${s.id}:${s.title || ""}:${s.messages || 0}:${s.cwd || ""}`).join(";");
+    if (sig === lastSessionsSig) return;
+    lastSessionsSig = sig;
     sessionList.innerHTML = "";
     if (!sessions || !sessions.length) {
       sessionList.innerHTML = '<div class="si-meta" style="padding:8px">No sessions yet</div>';
@@ -430,6 +466,26 @@
     let curBody = null;
     let contentText = "";
     let toolQueue = [];
+    let renderRaf = 0;
+    let thinkDirty = false;
+    let contentDirty = false;
+
+    function flushStreamDom() {
+      renderRaf = 0;
+      if (thinkDirty && curThink) {
+        thinkDirty = false;
+        curThink.querySelector(".think-body").textContent = thinkText;
+      }
+      if (contentDirty && curBody) {
+        contentDirty = false;
+        curBody.innerHTML = renderMarkdown(contentText);
+      }
+      scrollBottom();
+    }
+
+    function scheduleStreamDom() {
+      if (!renderRaf) renderRaf = requestAnimationFrame(flushStreamDom);
+    }
 
     const controller = new AbortController();
     activeAbort = controller;
@@ -495,11 +551,15 @@
               group.appendChild(curThink);
             }
             thinkText += payload.text;
-            curThink.querySelector(".think-body").textContent = thinkText;
-            scrollBottom();
+            thinkDirty = true;
+            scheduleStreamDom();
           } else if (evName === "content") {
             clearWait();
             if (!curBody) {
+              if (thinkDirty && curThink) {
+                thinkDirty = false;
+                curThink.querySelector(".think-body").textContent = thinkText;
+              }
               if (curThink) curThink.open = false;
               const head = document.createElement("div");
               head.className = "assistant-head";
@@ -510,10 +570,13 @@
               group.appendChild(curBody);
             }
             contentText += payload.text;
-            curBody.innerHTML = renderMarkdown(contentText);
-            bindCopyButtons(curBody);
-            scrollBottom();
+            contentDirty = true;
+            scheduleStreamDom();
           } else if (evName === "tool_start") {
+            if (renderRaf) {
+              cancelAnimationFrame(renderRaf);
+              flushStreamDom();
+            }
             clearWait();
             const card = document.createElement("details");
             card.className = "tool-card";
@@ -560,6 +623,10 @@
             group.appendChild(box);
             scrollBottom();
           } else if (evName === "step_end") {
+            if (renderRaf) {
+              cancelAnimationFrame(renderRaf);
+              flushStreamDom();
+            }
             const line = document.createElement("div");
             line.className = "stats-line";
             line.textContent = `step ${payload.step} · ${formatStats(payload)}`;
@@ -587,6 +654,10 @@
         appendNote(err.message || "Request failed", "error");
       }
     } finally {
+      if (renderRaf) {
+        cancelAnimationFrame(renderRaf);
+        flushStreamDom();
+      }
       clearWait();
       activeAbort = null;
       setBusy(false);
@@ -608,8 +679,12 @@
   });
 
   promptInput.addEventListener("input", () => {
-    promptInput.style.height = "auto";
-    promptInput.style.height = `${Math.min(180, promptInput.scrollHeight)}px`;
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      promptInput.style.height = "auto";
+      promptInput.style.height = `${Math.min(180, promptInput.scrollHeight)}px`;
+    });
   });
 
   stopBtn.addEventListener("click", async () => {
@@ -698,9 +773,25 @@
     }
   });
 
-  el("openSidebarBtn").addEventListener("click", () => {
-    sidebar.classList.add("open");
-    backdrop.hidden = false;
+  const toggleSidebarBtn = el("toggleSidebarBtn");
+  const isMobile = () => window.matchMedia("(max-width: 820px)").matches;
+  try {
+    if (localStorage.getItem("foxilane.sidebarCollapsed") === "1" && !isMobile()) {
+      appShell.classList.add("sidebar-collapsed");
+    }
+  } catch { /* ignore */ }
+  toggleSidebarBtn.addEventListener("click", () => {
+    if (isMobile()) {
+      const open = !sidebar.classList.contains("open");
+      sidebar.classList.toggle("open", open);
+      backdrop.hidden = !open;
+    } else {
+      const collapsed = appShell.classList.toggle("sidebar-collapsed");
+      try { localStorage.setItem("foxilane.sidebarCollapsed", collapsed ? "1" : "0"); } catch { /* ignore */ }
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshStateQuietly();
   });
   el("closeSidebarBtn").addEventListener("click", () => {
     sidebar.classList.remove("open");
@@ -711,8 +802,120 @@
     backdrop.hidden = true;
   });
 
+  // Model picker
+  function renderModelList() {
+    const q = (modelSearch.value || "").trim().toLowerCase();
+    const filtered = discoveredModels.filter(
+      (m) =>
+        !q ||
+        (m.label || "").toLowerCase().includes(q) ||
+        (m.name || "").toLowerCase().includes(q) ||
+        (m.repo || "").toLowerCase().includes(q) ||
+        (m.path || "").toLowerCase().includes(q)
+    );
+    if (!filtered.length) {
+      modelList.innerHTML = '<div class="si-meta" style="padding:14px;text-align:center">No matching local .gguf models found. Enter a custom path below.</div>';
+      return;
+    }
+    modelList.innerHTML = "";
+    for (const m of filtered) {
+      const row = document.createElement("label");
+      const checked = !customModelInput.value.trim() && m.path === selectedModelPath;
+      row.className = `model-opt${checked ? " selected" : ""}`;
+      const tight = totalRamGib > 0 && m.size_gib > totalRamGib * 0.78;
+      const badges = [`<span class="mo-badge">${Number(m.size_gib || 0).toFixed(2)} GiB</span>`];
+      if (m.shards > 1) badges.push(`<span class="mo-badge">${m.shards} parts</span>`);
+      if (m.supports_mtp) badges.push(`<span class="mo-badge mtp">MTP</span>`);
+      if (tight) badges.push(`<span class="mo-badge tight">tight RAM</span>`);
+      if (m.active) badges.push(`<span class="mo-badge active">active</span>`);
+      row.innerHTML = `
+        <input type="radio" name="modelChoice" value="${esc(m.path)}" ${checked ? "checked" : ""} />
+        <div class="mo-main">
+          <div class="mo-title">${esc(m.label || m.name)}</div>
+          <div class="mo-path">${esc(m.path)}</div>
+        </div>
+        <div class="mo-badges">${badges.join("")}</div>
+      `;
+      row.querySelector("input").addEventListener("change", () => {
+        selectedModelPath = m.path;
+        customModelInput.value = "";
+        renderModelList();
+      });
+      modelList.appendChild(row);
+    }
+  }
+
+  async function openModelModal(isFirstLaunch = false) {
+    modelModalSub.textContent = isFirstLaunch
+      ? "First launch — pick which local GGUF model to run Foxilane with."
+      : "Switch the active GGUF model. Running backends reload with your new choice.";
+    modelSearch.value = "";
+    customModelInput.value = "";
+    specTypeSelect.value = "auto";
+    modelList.innerHTML = '<div class="si-meta" style="padding:14px">Scanning local models…</div>';
+    modelModal.hidden = false;
+    try {
+      const data = await api("/api/models");
+      discoveredModels = data.models || [];
+      totalRamGib = Number(data.total_ram_gib || 0);
+      selectedModelPath = data.current_model || (discoveredModels[0]?.path || "");
+      renderModelList();
+    } catch (err) {
+      modelList.innerHTML = `<div class="bc-error" style="padding:14px">${esc(err.message)}</div>`;
+    }
+  }
+
+  function closeModelModal() {
+    modelModal.hidden = true;
+  }
+
+  async function commitModelSelection(loadNow) {
+    const chosen = customModelInput.value.trim() || selectedModelPath;
+    if (!chosen) {
+      showToast("Pick a model or enter a path");
+      return;
+    }
+    try {
+      const res = await api("/api/models/select", {
+        method: "POST",
+        body: {
+          model: chosen,
+          spec_type: specTypeSelect.value || "auto",
+          persist: persistModelCheck.checked,
+          load: Boolean(loadNow),
+        },
+      });
+      closeModelModal();
+      applyState(res.state, true);
+      showToast(
+        loadNow
+          ? `Loading ${res.selected?.name || "model"}…`
+          : `Selected ${res.selected?.name || "model"}`
+      );
+    } catch (err) {
+      showBanner(err.message);
+    }
+  }
+
+  el("switchModelBtn").addEventListener("click", () => openModelModal(false));
+  el("closeModelModalBtn").addEventListener("click", closeModelModal);
+  el("cancelModelBtn").addEventListener("click", closeModelModal);
+  el("useModelBtn").addEventListener("click", () => commitModelSelection(false));
+  el("useLoadModelBtn").addEventListener("click", () => commitModelSelection(true));
+  modelSearch.addEventListener("input", renderModelList);
+  customModelInput.addEventListener("input", renderModelList);
+  modelModal.addEventListener("click", (e) => {
+    if (e.target === modelModal) closeModelModal();
+  });
+
   // Boot
   api("/api/state")
-    .then((st) => applyState(st))
+    .then((st) => {
+      applyState(st);
+      if (!firstLaunchPrompted && st.backend && !st.backend.config_exists && st.backend.state === "offline") {
+        firstLaunchPrompted = true;
+        openModelModal(true);
+      }
+    })
     .catch((err) => showBanner(`Failed to connect to Foxilane server: ${err.message}`));
 })();

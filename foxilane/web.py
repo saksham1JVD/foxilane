@@ -26,8 +26,15 @@ from . import __version__
 from .agent import APPROVAL_MODES, EFFORTS, Agent
 from .backend import BackendManager
 from .client import LlamaClient, StreamResult
-from .config import CONFIG_FILE, STATE_DIR, load_config
+from .config import CONFIG_FILE, STATE_DIR, load_config, save_config
 from .errors import HarnessError, SessionError
+from .models import (
+    DEFAULT_SEARCH_DIRS,
+    discover_models,
+    model_total_bytes,
+    resolve_model_choice,
+    resolve_spec_type,
+)
 from .session import SessionStore
 from .tools import TOOL_SPECS, ToolOutcome
 from .ui import ConsoleUI
@@ -193,6 +200,23 @@ class FoxilaneWebApp:
         self._active_client: LlamaClient | None = None
         self._pending_approvals: dict[str, tuple[threading.Event, list[bool]]] = {}
         self._shutdown_done = False
+        self._summaries_cache: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
+
+    def _cached_summaries(self) -> list[dict[str, Any]]:
+        try:
+            d = self.store.dir
+            entries = [e for e in os.scandir(d) if e.name.endswith(".json")]
+            newest = max((e.stat().st_mtime_ns for e in entries), default=0)
+            key = (len(entries), newest)
+        except OSError:
+            return self.store.summaries()[:40]
+        with self._lock:
+            if self._summaries_cache and self._summaries_cache[0] == key:
+                return self._summaries_cache[1]
+        data = self.store.summaries()[:40]
+        with self._lock:
+            self._summaries_cache = (key, data)
+        return data
 
     def allowed_hosts(self, actual_port: int | None = None) -> set[str]:
         p = int(actual_port or self.port)
@@ -246,11 +270,78 @@ class FoxilaneWebApp:
             "pid": info.get("pid"),
             "base_url": info.get("base_url") or self.mgr.base_url,
             "model": os.path.basename(str(info.get("model") or self.cfg["backend"].get("model") or "")),
+            "model_path": str(info.get("model") or self.cfg["backend"].get("model") or ""),
             "alias": info.get("alias") or self.cfg["backend"].get("alias") or "qwen4",
             "ctx_size": int(info.get("ctx_size") or self.cfg["backend"].get("ctx_size") or 32768),
             "spec_type": info.get("spec_type") or self.cfg["backend"].get("spec_type"),
             "spec_draft_n_max": info.get("spec_draft_n_max"),
             "uptime_seconds": info.get("uptime_seconds"),
+            "config_exists": CONFIG_FILE.exists(),
+        }
+
+    @staticmethod
+    def _total_ram_gib() -> float:
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return round(int(parts[1]) / (1024**2), 1)
+        except OSError:
+            pass
+        return 0.0
+
+    def list_models(self) -> dict[str, Any]:
+        cur_model = str(self.cfg["backend"].get("model") or "")
+        return {
+            "models": discover_models(cur_model),
+            "current_model": cur_model,
+            "current_alias": str(self.cfg["backend"].get("alias") or "qwen4"),
+            "current_spec_type": str(self.cfg["backend"].get("spec_type") or "none"),
+            "config_exists": CONFIG_FILE.exists(),
+            "total_ram_gib": self._total_ram_gib(),
+            "search_dirs": list(DEFAULT_SEARCH_DIRS),
+        }
+
+    def select_model(
+        self,
+        model_ref: str,
+        spec_type: str | None = "auto",
+        persist: bool = True,
+        load: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if self._turn_active:
+                raise HarnessError("Cannot switch models while a response is streaming.")
+        cur_model = str(self.cfg["backend"].get("model") or "")
+        cur_spec = str(self.cfg["backend"].get("spec_type") or "none")
+        models = discover_models(cur_model)
+        chosen = resolve_model_choice(model_ref, models)
+        resolved_spec = resolve_spec_type(spec_type or "auto", chosen)
+        if resolved_spec not in ("draft-mtp", "none"):
+            raise HarnessError("spec_type must be 'auto', 'draft-mtp', or 'none'")
+
+        changed = (
+            os.path.realpath(chosen["path"]) != (os.path.realpath(cur_model) if cur_model and os.path.isfile(cur_model) else "")
+            or resolved_spec != cur_spec
+        )
+        self.cfg["backend"]["model"] = chosen["path"]
+        self.cfg["backend"]["alias"] = chosen["alias"]
+        self.cfg["backend"]["spec_type"] = resolved_spec
+        self.mgr.b = self.cfg["backend"]
+        if persist:
+            save_config(self.cfg)
+        info = self.mgr.status_info()
+        if changed and info.get("running"):
+            self.stop_backend()
+        if load:
+            self.start_backend_async()
+        return {
+            "selected": chosen,
+            "spec_type": resolved_spec,
+            "persisted": bool(persist),
+            "loading": bool(load),
+            "state": self.snapshot_state(),
         }
 
     def snapshot_state(self) -> dict[str, Any]:
@@ -286,7 +377,7 @@ class FoxilaneWebApp:
             },
             "context": ctx,
             "session": sess,
-            "sessions": self.store.summaries()[:40],
+            "sessions": self._cached_summaries(),
             "tools": [
                 {
                     "name": t["function"]["name"],
@@ -399,14 +490,25 @@ class FoxilaneWebApp:
             st = self.mgr.read_state()
             if st:
                 return st
+        model_path = str(self.cfg["backend"].get("model") or "")
+        model_name = os.path.basename(model_path) or "model"
+        total_bytes, shards = model_total_bytes(model_path) if model_path else (0, 1)
+        size_part = (
+            f" (~{total_bytes / (1024**3):.1f} GiB"
+            + (f", {shards} parts" if shards > 1 else "")
+            + ")"
+            if total_bytes > 0
+            else ""
+        )
         emit(
             "notice",
             {
                 "kind": "info",
-                "text": "Starting llama-server and loading Qwen4-35B-A3B (~15.5 GB; usually 50-90s on iGPU)...",
+                "text": f"Starting llama-server and loading {model_name}{size_part} (usually 30-90s on iGPU)...",
             },
         )
         ready_ev, _owner = self._ensure_owner_thread()
+        emit("backend", self._public_backend())
         while not ready_ev.is_set():
             if cancel_event.is_set():
                 self.stop_backend()
@@ -726,6 +828,9 @@ def _make_handler(app: FoxilaneWebApp, server_port_ref: list[int]) -> type[BaseH
             if path == "/api/state":
                 self._send_json(HTTPStatus.OK, app.snapshot_state())
                 return
+            if path == "/api/models":
+                self._send_json(HTTPStatus.OK, app.list_models())
+                return
             if path == "/api/sessions":
                 self._send_json(HTTPStatus.OK, {"sessions": app.store.summaries()[:40]})
                 return
@@ -749,6 +854,15 @@ def _make_handler(app: FoxilaneWebApp, server_port_ref: list[int]) -> type[BaseH
                     return
                 if path == "/api/backend/stop":
                     self._send_json(HTTPStatus.OK, app.stop_backend())
+                    return
+                if path == "/api/models/select":
+                    res = app.select_model(
+                        str(data.get("model") or ""),
+                        spec_type=data.get("spec_type", "auto"),
+                        persist=bool(data.get("persist", True)),
+                        load=bool(data.get("load", False)),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
                     return
                 if path == "/api/sessions":
                     res = app.create_session(
@@ -851,8 +965,20 @@ def run_web_server(
     keep_backend: bool = False,
     open_browser: bool = True,
     preload: bool = False,
+    model: str | None = None,
+    spec_type: str | None = None,
 ) -> int:
-    cfg = load_config()
+    cfg = load_config(create=False)
+    if model:
+        models = discover_models(str(cfg["backend"].get("model") or ""))
+        chosen = resolve_model_choice(str(model), models)
+        cfg["backend"]["model"] = chosen["path"]
+        cfg["backend"]["alias"] = chosen["alias"]
+        cfg["backend"]["spec_type"] = resolve_spec_type(spec_type or "auto", chosen)
+    elif spec_type:
+        models = discover_models(str(cfg["backend"].get("model") or ""))
+        cur = next((m for m in models if m["active"]), None) or {"recommended_spec_type": "none"}
+        cfg["backend"]["spec_type"] = resolve_spec_type(spec_type, cur)
     app = FoxilaneWebApp(
         cfg,
         host=host,

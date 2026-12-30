@@ -312,6 +312,17 @@ def write_default_config(path: Path | None = None, force: bool = False) -> Path:
     return path
 
 
+def save_config(cfg: dict[str, Any], path: Path | None = None) -> Path:
+    """Validate and atomically write ``cfg`` to TOML."""
+    target = path or CONFIG_FILE
+    _validate(cfg, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+    tmp.write_text("# foxilane configuration\n" + dump_toml(cfg), encoding="utf-8")
+    os.replace(tmp, target)
+    return target
+
+
 def load_config(path: Path | None = None, create: bool = True) -> dict[str, Any]:
     """Load config from TOML, merged over defaults.
 

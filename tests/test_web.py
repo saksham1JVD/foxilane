@@ -271,6 +271,30 @@ class WebServerTests(unittest.TestCase):
         self.assertTrue((self.cwd / "approved.txt").exists())
         self.assertEqual((self.cwd / "approved.txt").read_text(encoding="utf-8"), "ok")
 
+    def test_models_list_and_select_endpoint(self) -> None:
+        alt_model = self.cwd / "alt-model-Q4_K_M.gguf"
+        alt_model.write_bytes(b"z" * 64)
+        hdr = {"X-Foxilane-Token": self.app.csrf_token}
+        code, raw = self._req("GET", "/api/models")
+        self.assertEqual(code, 200)
+        data = json.loads(raw)
+        self.assertIn("models", data)
+        self.assertIn("current_model", data)
+
+        code, raw = self._req(
+            "POST",
+            "/api/models/select",
+            body={"model": str(alt_model), "spec_type": "auto", "persist": False, "load": False},
+            headers=hdr,
+        )
+        self.assertEqual(code, 200)
+        res = json.loads(raw)
+        self.assertEqual(res["selected"]["path"], str(alt_model))
+        self.assertEqual(res["spec_type"], "none")
+        self.assertEqual(self.cfg["backend"]["model"], str(alt_model))
+        # Model changed while backend was marked running -> stopped old backend cleanly
+        self.mgr.stop.assert_called()
+
 
 if __name__ == "__main__":
     unittest.main()
