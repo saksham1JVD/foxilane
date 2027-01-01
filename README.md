@@ -1,9 +1,10 @@
 # Foxilane
 
-A stdlib-only Python coding-agent harness built around **Qwen4-35B-A3B** running on a
-tuned local **llama.cpp** Vulkan server — with a clean ANSI terminal UI, a built-in
-local browser chat (`foxilane web`), and `llama.cpp`-style owned process lifecycle so
-the 15.5 GB model never lingers in RAM.
+A stdlib-only multi-model Python coding-agent harness for local **GGUF** models (such as
+**Qwen4-35B-A3B**) running on a tuned local **llama.cpp** Vulkan server — with a clean
+ANSI terminal UI, a built-in local browser chat (`foxilane web`), interactive model
+switching, and `llama.cpp`-style owned process lifecycle so loaded models never linger
+in RAM.
 
 **Website:** https://saksham1jvd.github.io/foxilane/
 

@@ -6,7 +6,7 @@
     <title>Foxilane — Local coding agent built for the metal</title>
     <meta
       name="description"
-      content="Foxilane is a zero-dependency Python 3.11+ coding-agent harness for Qwen4-35B-A3B on llama.cpp Vulkan, with a styled terminal UI, i915 watchdog hardening, and automatic RAM unload on exit."
+      content="Foxilane is a zero-dependency Python 3.11+ multi-model coding-agent harness for local GGUF models on llama.cpp Vulkan, with a styled terminal UI, built-in web chat, i915 watchdog hardening, and automatic RAM unload on exit."
     />
     <meta property="og:title" content="Foxilane — Local coding agent built for the metal" />
     <meta
@@ -214,16 +214,17 @@
         <div class="hero-copy reveal">
           <div class="eyebrow">
             <span class="dot-live"></span>
-            <span>Python 3.11+ stdlib only · Qwen4-35B-A3B · Vulkan</span>
+            <span>Python 3.11+ stdlib only · Multi-model GGUF · Vulkan</span>
           </div>
           <h1>
             Local coding agent.<br />
             <span class="gradient-text">Built for the metal.</span>
           </h1>
           <p class="hero-sub">
-            <strong>Foxilane</strong> runs Qwen4-35B-A3B on a tuned local <code>llama.cpp</code>
-            Vulkan server — engineered for a 24&nbsp;GB shared-RAM laptop iGPU with a clean
-            terminal UI, <code>i915</code> hang protection, and automatic RAM unload on exit.
+            <strong>Foxilane</strong> runs local GGUF models (including Qwen4-35B-A3B) on a
+            tuned local <code>llama.cpp</code> Vulkan server — engineered for a 24&nbsp;GB
+            shared-RAM laptop iGPU with a clean terminal UI, built-in web chat,
+            <code>i915</code> hang protection, and automatic RAM unload on exit.
           </p>
 
           <div class="hero-cta">
@@ -473,8 +474,8 @@
           <span class="section-kicker">Quick Start</span>
           <h2>Clone, launch, and get your RAM back when you exit.</h2>
           <p>
-            Requires Python 3.11+, a local <code>llama-server</code> Vulkan binary, and a
-            Qwen4-35B-A3B GGUF checkpoint.
+            Requires Python 3.11+, a local <code>llama-server</code> Vulkan binary, and any
+            local GGUF checkpoint.
           </p>
         </div>
 
@@ -511,7 +512,7 @@
           <div class="footer-left">
             <span class="brand-word">foxilane</span>
             <span class="footer-sep">·</span>
-            <span>Built for local Qwen4-35B-A3B on llama.cpp Vulkan</span>
+            <span>Multi-model local coding agent on llama.cpp Vulkan</span>
           </div>
           <div class="footer-right">
             <a href="https://github.com/saksham1JVD/foxilane" target="_blank" rel="noopener noreferrer">saksham1JVD/foxilane</a>
